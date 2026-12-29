@@ -135,6 +135,25 @@ export function getBroadcastDomainPeers(
 }
 
 /**
+ * Returns the L2 path to the local switch when the source host is physically
+ * patched to a switch, so halted packet traces reflect where forwarding stops.
+ */
+function getLocalSwitchHops(
+  topology: NetworkTopology,
+  sourceDeviceId: NetworkDeviceId,
+): NetworkDeviceId[] {
+  for (const dev of Object.values(topology.devices)) {
+    if (dev.role === 'switch') {
+      const swPath = findLayer2Path(topology, sourceDeviceId, dev.id);
+      if (swPath && swPath.length > 1) {
+        return swPath;
+      }
+    }
+  }
+  return [sourceDeviceId];
+}
+
+/**
  * Checks whether a router has a physical active cable from its WAN port (`wan0`)
  * to a WAN demarcation point (`role === 'wan_demarc'`, e.g. `wj-01`).
  */
@@ -381,13 +400,14 @@ export function simulatePing(
     }
 
     if (!l2Path) {
+      const haltedHops = getLocalSwitchHops(topology, sourceDeviceId);
       const targetLinks = getLinksForDevice(topology.links, bestTarget.device.id);
       if (targetLinks.length === 0) {
         return {
           success: false,
           sourceDevice: sourceDeviceId,
           targetIp,
-          hops: [sourceDeviceId],
+          hops: haltedHops,
           latencyMs: 0,
           ttl: 0,
           reason: `Layer 1 Physical Fault: Target ${bestTarget.device.code} (${targetIp}) has no Ethernet cable plugged in. Patch ${bestTarget.device.code} into Core Switch SW-01.`,
@@ -400,7 +420,7 @@ export function simulatePing(
         success: false,
         sourceDevice: sourceDeviceId,
         targetIp,
-        hops: [sourceDeviceId],
+        hops: haltedHops,
         latencyMs: 0,
         ttl: 0,
         reason: `Layer 2 Switching Fault: ${sourceDevice.code} and ${bestTarget.device.code} (${targetIp}) are both cabled, but no Layer 2 switch path connects them. Patch both devices to SW-01.`,
@@ -503,6 +523,7 @@ export function simulatePing(
     gatewayRouter.id,
   );
   if (!pathToGateway) {
+    const haltedHops = getLocalSwitchHops(topology, sourceDeviceId);
     const routerLanLinks = getLinksForDevice(
       topology.links,
       gatewayRouter.id,
@@ -512,7 +533,7 @@ export function simulatePing(
       success: false,
       sourceDevice: sourceDeviceId,
       targetIp,
-      hops: [sourceDeviceId],
+      hops: haltedHops,
       latencyMs: 0,
       ttl: 0,
       reason:

@@ -97,12 +97,44 @@ function computeCableWaypoints(
   return [a, { x: a.x, y: busY }, { x: b.x, y: busY }, b];
 }
 
+function sampleQuadraticBezier(
+  p0: Point2D,
+  cp: Point2D,
+  p1: Point2D,
+  segments = 24,
+): Point2D[] {
+  const pts: Point2D[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const inv = 1 - t;
+    pts.push({
+      x: inv * inv * p0.x + 2 * inv * t * cp.x + t * t * p1.x,
+      y: inv * inv * p0.y + 2 * inv * t * cp.y + t * t * p1.y,
+    });
+  }
+  return pts;
+}
+
+function evalQuadraticBezier(
+  p0: Point2D,
+  cp: Point2D,
+  p1: Point2D,
+  t: number,
+): Point2D {
+  const inv = 1 - t;
+  return {
+    x: inv * inv * p0.x + 2 * inv * t * cp.x + t * t * p1.x,
+    y: inv * inv * p0.y + 2 * inv * t * cp.y + t * t * p1.y,
+  };
+}
+
 export class LabScene extends Phaser.Scene {
   private callbacks: LabBridgeCallbacks;
   private player!: Phaser.Physics.Arcade.Sprite;
   private workstationSprite!: Phaser.GameObjects.Image;
   private cableLayer!: Phaser.GameObjects.Graphics;
-  private tetherLayer!: Phaser.GameObjects.Graphics;
+  private activeCableLayer!: Phaser.GameObjects.Graphics;
+  private handCableLayer!: Phaser.GameObjects.Graphics;
   private switchLedLayer!: Phaser.GameObjects.Graphics;
   private packetLayer!: Phaser.GameObjects.Graphics;
   private carryBadge!: Phaser.GameObjects.Container;
@@ -115,6 +147,8 @@ export class LabScene extends Phaser.Scene {
   private isDestroyed = false;
   private lastRigReadyState = false;
   private lastTraceIdRendered = 0;
+  private cableSwayX = 0;
+  private cableSwayY = 0;
   private activePulses: ActivePacketPulse[] = [];
   private unsubscribeGameStore?: () => void;
   private unsubscribeNetworkStore?: () => void;
@@ -179,8 +213,9 @@ export class LabScene extends Phaser.Scene {
 
     // Dynamic floor cable & telemetry graphics layers
     this.cableLayer = this.add.graphics().setDepth(6);
-    this.tetherLayer = this.add.graphics().setDepth(26);
     this.switchLedLayer = this.add.graphics().setDepth(22);
+    this.activeCableLayer = this.add.graphics().setDepth(28);
+    this.handCableLayer = this.add.graphics().setDepth(32);
     this.packetLayer = this.add.graphics().setDepth(35);
 
     const obstacles = this.physics.add.staticGroup();
@@ -249,9 +284,9 @@ export class LabScene extends Phaser.Scene {
   public update(time: number, delta: number): void {
     if (this.isDestroyed || !this.player?.active || !this.player.body) return;
 
-    // Always animate packet pulses & cable tether even while modal is open
+    // Always animate packet pulses & live carried/tethered cable even while modal is open
     this.updatePacketPulses(delta);
-    this.updateCarryBadgeAndTether(time);
+    this.updateCarryBadgeAndTether(time, delta);
 
     if (this.interactionLocked) {
       this.player.setVelocity(0, 0);
@@ -361,7 +396,15 @@ export class LabScene extends Phaser.Scene {
       return;
     }
 
-    const { links, pendingPatch, lastPacketTrace } = useNetworkStore.getState();
+    const { links, carryingCable, pendingPatch, lastPacketTrace } =
+      useNetworkStore.getState();
+
+    // Clear active carried/tethered cable graphics immediately when dropped or completed
+    if (!carryingCable && !pendingPatch) {
+      this.activeCableLayer?.clear();
+      this.handCableLayer?.clear();
+      this.carryBadge?.setVisible(false);
+    }
 
     // 1. Redraw floor cables between patched devices
     this.cableLayer.clear();
@@ -373,10 +416,10 @@ export class LabScene extends Phaser.Scene {
         laneOffset,
       );
       const isWan =
-        link.fromDevice === 'wj-01' ||
-        link.toDevice === 'wj-01' ||
-        link.fromPort === 'wan0' ||
-        link.toPort === 'wan0';
+        ((link.fromDevice === 'rtr-01' && link.fromPort === 'wan0') ||
+          (link.toDevice === 'rtr-01' && link.toPort === 'wan0')) &&
+        ((link.fromDevice === 'wj-01' && link.fromPort === 'drop0') ||
+          (link.toDevice === 'wj-01' && link.toPort === 'drop0'));
       const strokeColor =
         link.status !== 'up' ? 0xf59e0b : isWan ? 0x38bdf8 : 0x10b981;
 
@@ -521,42 +564,240 @@ export class LabScene extends Phaser.Scene {
     this.activePulses = remaining;
   }
 
-  private updateCarryBadgeAndTether(time: number): void {
-    if (!this.carryBadge?.scene || !this.tetherLayer?.scene) return;
-    const { carryingCable, pendingPatch } = useNetworkStore.getState();
+  private getEngineerHandAnchor(): Point2D {
+    switch (this.facing) {
+      case 'up':
+        return { x: this.player.x - 11, y: this.player.y + 1 };
+      case 'left':
+        return { x: this.player.x - 11, y: this.player.y + 5 };
+      case 'right':
+        return { x: this.player.x + 11, y: this.player.y + 5 };
+      case 'down':
+      default:
+        return { x: this.player.x + 11, y: this.player.y + 5 };
+    }
+  }
 
-    this.tetherLayer.clear();
-    if (!carryingCable && !pendingPatch) {
-      this.carryBadge.setVisible(false);
+  private drawRj45Tip(
+    graphics: Phaser.GameObjects.Graphics,
+    x: number,
+    y: number,
+    angleRad: number,
+    bootColor: number,
+    glowAlpha = 0.28,
+  ): void {
+    const cos = Math.cos(angleRad);
+    const sin = Math.sin(angleRad);
+
+    // Subtle glowing tip halo
+    graphics.fillStyle(0xf59e0b, glowAlpha);
+    graphics.fillCircle(x + cos * 3.5, y + sin * 3.5, 5.5);
+
+    // Strain-relief boot at cable end
+    graphics.lineStyle(4.2, bootColor, 1);
+    graphics.lineBetween(x - cos * 3, y - sin * 3, x + cos * 1.5, y + sin * 1.5);
+
+    // Amber RJ45 polycarbonate plug housing
+    graphics.lineStyle(4.6, 0xf59e0b, 1);
+    graphics.lineBetween(x + cos * 1.5, y + sin * 1.5, x + cos * 6.5, y + sin * 6.5);
+
+    // Tiny bright gold contact pins at the nose
+    graphics.fillStyle(0xfef08a, 1);
+    graphics.fillCircle(x + cos * 6.5, y + sin * 6.5, 1.8);
+  }
+
+  private updateCarryBadgeAndTether(time: number, deltaMs: number): void {
+    if (
+      !this.carryBadge?.scene ||
+      !this.activeCableLayer?.scene ||
+      !this.handCableLayer?.scene
+    ) {
       return;
     }
 
-    const bob = Math.sin(time * 0.008) * 2.2;
+    const { carryingCable, pendingPatch } = useNetworkStore.getState();
+
+    this.activeCableLayer.clear();
+    this.handCableLayer.clear();
+
+    if (!carryingCable && !pendingPatch) {
+      this.carryBadge.setVisible(false);
+      this.cableSwayX = 0;
+      this.cableSwayY = 0;
+      return;
+    }
+
+    // Smoothly sway cable slack opposite to the engineer's walking velocity
+    const body = this.player.body as Phaser.Physics.Arcade.Body | null;
+    const vx = body?.velocity.x ?? 0;
+    const vy = body?.velocity.y ?? 0;
+    const speedRatio = Math.min(1, Math.hypot(vx, vy) / PLAYER_SPEED);
+    const targetSwayX = -(vx / PLAYER_SPEED) * 14;
+    const targetSwayY = -(vy / PLAYER_SPEED) * 12;
+    const lerpFactor = Math.min(1, (Math.min(deltaMs, 64) / 1000) * 9);
+    this.cableSwayX = Phaser.Math.Linear(
+      this.cableSwayX,
+      targetSwayX,
+      lerpFactor,
+    );
+    this.cableSwayY = Phaser.Math.Linear(
+      this.cableSwayY,
+      targetSwayY,
+      lerpFactor,
+    );
+
+    const hand = this.getEngineerHandAnchor();
+    const bob = Math.sin(time * 0.008) * 2.0;
+    const pulse = 0.55 + 0.45 * Math.sin(time * 0.007);
+
     this.carryBadge.setVisible(true);
     this.carryBadge.setPosition(this.player.x + 28, this.player.y - 24 + bob);
 
-    // Draw live trailing Cat6A tether if one end is already seated in a port
+    // MODE 2: Live Tethered Stretching Cable (End 1 plugged into source device -> Engineer)
     if (pendingPatch) {
       const anchor = DEVICE_PORT_ANCHORS[pendingPatch.deviceId];
-      if (anchor) {
-        this.tetherLayer.lineStyle(4, 0x38bdf8, 0.22);
-        this.tetherLayer.lineBetween(
-          anchor.x,
-          anchor.y,
-          this.player.x,
-          this.player.y,
-        );
-        this.tetherLayer.lineStyle(2, 0x38bdf8, 0.9);
-        this.tetherLayer.lineBetween(
-          anchor.x,
-          anchor.y,
-          this.player.x,
-          this.player.y,
-        );
-        this.tetherLayer.fillStyle(0x38bdf8, 1);
-        this.tetherLayer.fillCircle(anchor.x, anchor.y, 4);
-      }
+      if (!anchor) return;
+
+      const isWan =
+        pendingPatch.deviceId === 'wj-01' || pendingPatch.portId === 'wan0';
+      const cableColor = isWan ? 0x38bdf8 : 0x10b981;
+      const highlightColor = isWan ? 0xbae6fd : 0x6ee7b7;
+
+      const dist = Phaser.Math.Distance.Between(
+        anchor.x,
+        anchor.y,
+        hand.x,
+        hand.y,
+      );
+      const midX = (anchor.x + hand.x) / 2;
+      const midY = (anchor.y + hand.y) / 2;
+
+      // Realistic physical slack sag that eases slightly when stretched far, plus gentle sway
+      const baseSag = Phaser.Math.Clamp(34 - dist * 0.03, 12, 34);
+      const gentleWave = Math.sin(time * 0.005) * (2.2 + speedRatio * 2.0);
+      const controlPoint: Point2D = {
+        x: midX + this.cableSwayX * 0.8,
+        y: midY + baseSag + gentleWave + this.cableSwayY * 0.65,
+      };
+
+      const curvePts = sampleQuadraticBezier(anchor, controlPoint, hand, 26);
+
+      // Soft floor drop shadow under the dragging cable
+      const shadowPts = curvePts.map((pt) => ({ x: pt.x, y: pt.y + 4 }));
+      this.activeCableLayer.lineStyle(5, 0x020617, 0.42);
+      this.strokePolyline(this.activeCableLayer, shadowPts);
+
+      // Pulsing outer glow
+      this.activeCableLayer.lineStyle(7.5, cableColor, 0.16 + 0.14 * pulse);
+      this.strokePolyline(this.activeCableLayer, curvePts);
+
+      // Main Cat6A jacket
+      this.activeCableLayer.lineStyle(2.8, cableColor, 0.96);
+      this.strokePolyline(this.activeCableLayer, curvePts);
+
+      // Crisp specular highlight ridge
+      this.activeCableLayer.lineStyle(1.0, highlightColor, 0.55);
+      this.strokePolyline(this.activeCableLayer, curvePts);
+
+      // Traveling subtle live-link pulse bead from source port toward the held end
+      const pulseT = (time * 0.0006) % 1;
+      const bead = evalQuadraticBezier(anchor, controlPoint, hand, pulseT);
+      this.activeCableLayer.fillStyle(highlightColor, 0.45);
+      this.activeCableLayer.fillCircle(bead.x, bead.y, 5.2);
+      this.activeCableLayer.fillStyle(0xffffff, 0.9);
+      this.activeCableLayer.fillCircle(bead.x, bead.y, 2.0);
+
+      // Seated source port terminator ring + amber RJ45 collar
+      this.activeCableLayer.fillStyle(cableColor, 0.28 + 0.2 * pulse);
+      this.activeCableLayer.fillCircle(anchor.x, anchor.y, 8.5);
+      this.activeCableLayer.fillStyle(cableColor, 1);
+      this.activeCableLayer.fillCircle(anchor.x, anchor.y, 4.2);
+      this.activeCableLayer.fillStyle(0xf59e0b, 1);
+      this.activeCableLayer.fillCircle(anchor.x, anchor.y, 2.0);
+
+      // Glowing RJ45 connector tip held in the engineer's hand, aligned to curve tangent
+      const prevPt = curvePts[curvePts.length - 2] ?? anchor;
+      const tipAngle = Math.atan2(hand.y - prevPt.y, hand.x - prevPt.x);
+      this.drawRj45Tip(
+        this.handCableLayer,
+        hand.x,
+        hand.y,
+        tipAngle,
+        cableColor,
+        0.24 + 0.2 * pulse,
+      );
+      return;
     }
+
+    // MODE 1: Loose Coiled/Dangling Cat6A Cable In-Hand (carryingCable && !pendingPatch)
+    const idleSwayX = Math.sin(time * 0.0055) * 2.4;
+    const idleSwayY = Math.cos(time * 0.0055) * 1.4;
+    const sideDir = this.facing === 'left' || this.facing === 'up' ? -1 : 1;
+
+    const tailX = hand.x + sideDir * 7 + this.cableSwayX + idleSwayX;
+    const tailY = hand.y + 15 + this.cableSwayY * 0.85 + idleSwayY;
+
+    // Outer coiled loop hanging below/beside hand
+    const loopCtrl1: Point2D = {
+      x: hand.x + sideDir * 15 + this.cableSwayX * 0.9 + idleSwayX,
+      y: hand.y + 12 + this.cableSwayY * 0.6,
+    };
+    const loopCtrl2: Point2D = {
+      x: hand.x - sideDir * 3 + this.cableSwayX * 1.15 + idleSwayX * 1.1,
+      y: hand.y + 22 + this.cableSwayY * 0.95 + idleSwayY,
+    };
+
+    const loopStrandA = sampleQuadraticBezier(
+      hand,
+      loopCtrl1,
+      { x: tailX, y: tailY },
+      14,
+    );
+    const loopStrandB = sampleQuadraticBezier(
+      { x: tailX, y: tailY },
+      loopCtrl2,
+      { x: hand.x + sideDir * 2, y: hand.y + 3 },
+      14,
+    );
+
+    const drawLooseStrand = (pts: Point2D[], jacketColor: number) => {
+      const shadow = pts.map((p) => ({ x: p.x, y: p.y + 3 }));
+      this.activeCableLayer.lineStyle(4.2, 0x020617, 0.35);
+      this.strokePolyline(this.activeCableLayer, shadow);
+
+      this.activeCableLayer.lineStyle(5.2, 0x2dd4bf, 0.22);
+      this.strokePolyline(this.activeCableLayer, pts);
+
+      this.activeCableLayer.lineStyle(2.4, jacketColor, 0.96);
+      this.strokePolyline(this.activeCableLayer, pts);
+    };
+
+    // Draw coiled dangling Cat6A loops behind/beside engineer
+    drawLooseStrand(loopStrandB, 0x10b981);
+    drawLooseStrand(loopStrandA, 0x2dd4bf);
+
+    // Dangling RJ45 tip at the lower tail of the coiled cord
+    const tailPrev = loopStrandA[loopStrandA.length - 2] ?? hand;
+    const tailAngle = Math.atan2(tailY - tailPrev.y, tailX - tailPrev.x);
+    this.drawRj45Tip(
+      this.activeCableLayer,
+      tailX,
+      tailY,
+      tailAngle,
+      0x0d9488,
+      0.24,
+    );
+
+    // Held RJ45 connector tip neatly clutched at the engineer's hand
+    const handTipAngle = sideDir > 0 ? -0.35 : Math.PI + 0.35;
+    this.drawRj45Tip(
+      this.handCableLayer,
+      hand.x,
+      hand.y,
+      handTipAngle,
+      0x10b981,
+      0.26 + 0.14 * pulse,
+    );
   }
 
   private drawRoomArchitecture(): void {

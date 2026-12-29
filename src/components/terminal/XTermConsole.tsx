@@ -43,6 +43,54 @@ export interface XTermConsoleProps {
 const ANSI_PROMPT_PREFIX = '\x1b[1;38;2;16;185;129m'; // Emerald #10b981 bold
 const ANSI_RESET = '\x1b[0m';
 
+/**
+ * Word-wraps long terminal output lines to the fitted column width so words and
+ * IPv4 addresses (e.g. 192.168.1.1) never split awkwardly across lines.
+ */
+function wrapLineForTerminal(
+  line: TerminalOutputLine,
+  maxCols: number,
+): TerminalOutputLine[] {
+  const text = line.text;
+  if (!text || line.tone === 'ascii' || maxCols < 24 || text.length <= maxCols) {
+    return [line];
+  }
+
+  // Preserve leading indentation (capped to keep narrow terminals readable)
+  const leadingMatch = text.match(/^(\s+)/);
+  const indent = leadingMatch ? leadingMatch[1].slice(0, 6) : '';
+  const body = text.slice(indent.length);
+  const words = body.split(/(\s+)/).filter((part) => part.length > 0);
+
+  const wrapped: string[] = [];
+  let current = indent;
+
+  for (const token of words) {
+    const isWhitespace = /^\s+$/.test(token);
+    if (isWhitespace) {
+      if (current.length > indent.length && current.length + token.length <= maxCols) {
+        current += token;
+      }
+      continue;
+    }
+
+    if (current.length === indent.length) {
+      current += token;
+    } else if (current.length + token.length <= maxCols) {
+      current += token;
+    } else {
+      wrapped.push(current.trimEnd());
+      current = `${indent}${token}`;
+    }
+  }
+
+  if (current.trimEnd().length > 0 || wrapped.length === 0) {
+    wrapped.push(current.trimEnd());
+  }
+
+  return wrapped.map((chunk) => ({ text: chunk, tone: line.tone }));
+}
+
 interface ConsoleController {
   runExternal: (rawCmd: string) => void;
   focus: () => void;
@@ -101,8 +149,8 @@ export function XTermConsole({
       scrollback: 1000,
       fontFamily:
         "var(--font-jetbrains-mono), 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-      fontSize: 13,
-      lineHeight: 1.38,
+      fontSize: 12.5,
+      lineHeight: 1.35,
       letterSpacing: 0,
       theme: {
         background: '#0b1117',
@@ -143,6 +191,10 @@ export function XTermConsole({
       }
     };
 
+    // Fit immediately, then again on next animation frame + short deferred tick
+    // so font metrics and modal animations settle cleanly before/after banner output.
+    safeFit();
+
     const rafId = window.requestAnimationFrame(() => {
       safeFit();
       if (autoFocus && !disposed) {
@@ -153,6 +205,10 @@ export function XTermConsole({
         }
       }
     });
+    const deferredFitTimer = window.setTimeout(() => {
+      safeFit();
+    }, 90);
+    timers.push(deferredFitTimer);
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -185,8 +241,12 @@ export function XTermConsole({
 
     const writeOutputLines = (lines: TerminalOutputLine[]) => {
       if (disposed) return;
+      const maxCols = Math.max(40, (term.cols || 80) - 1);
       for (const line of lines) {
-        term.writeln(formatLineToAnsi(line));
+        const wrappedLines = wrapLineForTerminal(line, maxCols);
+        for (const chunk of wrappedLines) {
+          term.writeln(formatLineToAnsi(chunk));
+        }
       }
     };
 

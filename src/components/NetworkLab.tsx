@@ -18,6 +18,7 @@ import {
   isValidIp,
   isValidSubnetMask,
 } from '@/engine/network/ipv4';
+import { validateNetworkLevel } from '@/engine/network/levelValidator';
 import type {
   CableLink,
   InterfaceConfig,
@@ -39,6 +40,10 @@ import {
   type TerminalCommandResult,
   type TerminalNetworkContext,
 } from '@/lib/terminalCommands';
+import {
+  VALIDATED_NETWORK_LEVELS,
+  type NetworkLevelDifficulty,
+} from '@/schemas/networkLevelSchema';
 import { useGameStore, type InstalledParts } from '@/store/useGameStore';
 import {
   LAB_TO_NETWORK_ID,
@@ -81,6 +86,12 @@ const ACCENT_BADGE_CLASSES: Record<LabDeviceInfo['accentTone'], string> = {
   emerald: 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300',
   sky: 'border-sky-500/40 bg-sky-500/12 text-sky-300',
   amber: 'border-amber-500/40 bg-amber-500/12 text-amber-300',
+};
+
+const TICKET_DIFFICULTY_CLASSES: Record<NetworkLevelDifficulty, string> = {
+  beginner: 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300',
+  intermediate: 'border-sky-500/40 bg-sky-500/12 text-sky-300',
+  advanced: 'border-amber-500/40 bg-amber-500/12 text-amber-300',
 };
 
 const InterfaceFormSchema = z.object({
@@ -900,6 +911,8 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
   const [viewMode, setViewMode] = useState<LabViewMode>('world');
   const [workstationTab, setWorkstationTab] =
     useState<WorkstationModalTab>('config');
+  const [ticketsDrawerOpen, setTicketsDrawerOpen] = useState(false);
+  const [showTicketHint, setShowTicketHint] = useState(false);
   const [nearbyDevice, setNearbyDevice] = useState<LabDeviceInfo | null>(null);
   const [inspectedDevice, setInspectedDevice] = useState<LabDeviceInfo | null>(
     null,
@@ -919,8 +932,70 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
   const links = useNetworkStore((s) => s.links);
   const carryingCable = useNetworkStore((s) => s.carryingCable);
   const pendingPatch = useNetworkStore((s) => s.pendingPatch);
+  const activeNetworkLevelId = useNetworkStore((s) => s.activeNetworkLevelId);
+  const completedNetworkLevels = useNetworkStore(
+    (s) => s.completedNetworkLevels,
+  );
   const dropCable = useNetworkStore((s) => s.dropCable);
+  const loadNetworkLevel = useNetworkStore((s) => s.loadNetworkLevel);
+  const exitNetworkLevel = useNetworkStore((s) => s.exitNetworkLevel);
+  const markNetworkLevelComplete = useNetworkStore(
+    (s) => s.markNetworkLevelComplete,
+  );
+  const hydrateNetworkProgress = useNetworkStore(
+    (s) => s.hydrateNetworkProgress,
+  );
   const resetNetwork = useNetworkStore((s) => s.resetNetwork);
+
+  // SSR-safe localStorage hydration for completed Lab Tickets
+  useEffect(() => {
+    hydrateNetworkProgress();
+  }, [hydrateNetworkProgress]);
+
+  const activeNetworkLevel = useMemo(
+    () =>
+      activeNetworkLevelId
+        ? VALIDATED_NETWORK_LEVELS.find(
+            (lvl) => lvl.id === activeNetworkLevelId,
+          ) ?? null
+        : null,
+    [activeNetworkLevelId],
+  );
+
+  const ticketValidation = useMemo(() => {
+    if (!activeNetworkLevel) return null;
+    return validateNetworkLevel(activeNetworkLevel, {
+      devices,
+      links,
+      pcHardwareReady: rigBootable,
+    });
+  }, [activeNetworkLevel, devices, links, rigBootable]);
+
+  const nextTicket = useMemo(() => {
+    if (!activeNetworkLevel) return null;
+    const idx = VALIDATED_NETWORK_LEVELS.findIndex(
+      (lvl) => lvl.id === activeNetworkLevel.id,
+    );
+    if (idx === -1 || idx >= VALIDATED_NETWORK_LEVELS.length - 1) return null;
+    return VALIDATED_NETWORK_LEVELS[idx + 1];
+  }, [activeNetworkLevel]);
+
+  // Auto-persist completion whenever all objectives on the active Lab Ticket pass
+  useEffect(() => {
+    if (
+      activeNetworkLevel &&
+      ticketValidation?.isComplete &&
+      !completedNetworkLevels.includes(activeNetworkLevel.id)
+    ) {
+      markNetworkLevelComplete(activeNetworkLevel.id);
+      playBiosBeep(true);
+    }
+  }, [
+    activeNetworkLevel,
+    ticketValidation?.isComplete,
+    completedNetworkLevels,
+    markNetworkLevelComplete,
+  ]);
 
   const handleOpenDeviceModal = useCallback((device: LabDeviceInfo) => {
     playInstallSound();
@@ -1072,8 +1147,23 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
             </div>
           </div>
 
-          {/* View Mode Toggle: 2D Lab World | Topology View */}
+          {/* View Mode Toggle: Lab Tickets | 2D Lab World | Topology View */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTicketsDrawerOpen((open) => !open)}
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
+                ticketsDrawerOpen || activeNetworkLevel
+                  ? 'border-amber-400/55 bg-amber-500/15 text-amber-200'
+                  : 'border-slate-700/90 bg-slate-900/90 text-slate-200 hover:border-amber-400/45 hover:text-amber-200'
+              }`}
+            >
+              <span>Lab Tickets</span>
+              <span className="rounded bg-black/35 px-1.5 py-0.5 font-mono text-[10px]">
+                {completedNetworkLevels.length}/{VALIDATED_NETWORK_LEVELS.length}
+              </span>
+            </button>
+
             <div
               role="tablist"
               aria-label="Network Lab View Mode"
@@ -1114,48 +1204,265 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                 playRemoveSound();
               }}
               className="studio-inset cursor-pointer rounded-xl px-3 py-1.5 font-mono text-[11px] text-slate-400 transition-colors hover:border-rose-500/40 hover:text-rose-300"
-              title="Reset lab patch cables and ping logs"
+              title={
+                activeNetworkLevel
+                  ? 'Reset this ticket to its initial broken state'
+                  : 'Reset lab patch cables and ping logs'
+              }
             >
-              Reset Cables
+              {activeNetworkLevel ? 'Reset Ticket' : 'Reset Cables'}
             </button>
           </div>
         </div>
 
-        {/* Suggested Lab Wiring Objectives Checklist */}
-        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/55 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-              Patch Checklist:
-            </span>
-            {checklist.map((item) => (
-              <span
-                key={item.id}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
-                  item.done
-                    ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
-                    : 'border-slate-800 bg-slate-900/70 text-slate-400'
+        {/* Collapsible Lab Tickets Selector Drawer */}
+        {ticketsDrawerOpen && (
+          <div className="mb-3.5 rounded-xl border border-slate-700/80 bg-slate-950/85 p-3.5">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-semibold tracking-wider text-amber-300 uppercase">
+                  Network Engineering Lab Tickets (Data-Driven)
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Select a troubleshooting ticket to seed real OSI Layer 1–3
+                  faults, or switch back to Free Sandbox.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTicketsDrawerOpen(false)}
+                className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-400 hover:text-slate-200"
+              >
+                Hide Drawer
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {/* Free Sandbox Option */}
+              <button
+                type="button"
+                onClick={() => {
+                  exitNetworkLevel();
+                  setShowTicketHint(false);
+                  setTicketsDrawerOpen(false);
+                  playInstallSound();
+                }}
+                className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                  !activeNetworkLevel
+                    ? 'border-emerald-400/70 bg-emerald-500/12'
+                    : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
                 }`}
               >
-                <span>{item.done ? '✓' : '○'}</span>
-                <span>{item.label}</span>
-              </span>
-            ))}
-          </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-100">
+                    Free Sandbox Lab
+                  </span>
+                  <span className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                    SANDBOX
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Open cabling &amp; CLI playground with no fixed ticket
+                  constraints.
+                </p>
+              </button>
 
-          {viewMode === 'world' && (
-            <div className="hidden items-center gap-2 font-mono text-[11px] text-slate-400 md:flex">
-              <kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-200">
-                WASD
-              </kbd>
-              <span>Move</span>
-              <span className="text-slate-700">·</span>
-              <kbd className="rounded border border-emerald-500/40 bg-emerald-950/60 px-1.5 py-0.5 text-emerald-300">
-                E
-              </kbd>
-              <span>Inspect / Patch</span>
+              {/* 5 Data-Driven Tickets from networkLevels.json */}
+              {VALIDATED_NETWORK_LEVELS.map((level, idx) => {
+                const isActive = activeNetworkLevel?.id === level.id;
+                const isSolved = completedNetworkLevels.includes(level.id);
+
+                return (
+                  <button
+                    key={level.id}
+                    type="button"
+                    onClick={() => {
+                      loadNetworkLevel(level);
+                      setShowTicketHint(false);
+                      setTicketsDrawerOpen(false);
+                      playInstallSound();
+                    }}
+                    className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                      isActive
+                        ? 'border-amber-400/70 bg-amber-500/12'
+                        : isSolved
+                          ? 'border-emerald-500/35 bg-emerald-500/[0.05] hover:border-emerald-400/60'
+                          : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-slate-100">
+                        #{idx + 1} {level.title}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] capitalize ${
+                          isSolved
+                            ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200'
+                            : TICKET_DIFFICULTY_CLASSES[level.difficulty]
+                        }`}
+                      >
+                        {isSolved ? '✓ Solved' : level.difficulty}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-slate-400">
+                      <span>{level.ticketFrom}</span>
+                      <span>·</span>
+                      <span className="text-sky-300">
+                        OSI {level.osiLayerFocus.map((l) => `L${l}`).join('/')}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {/* Active Ticket Banner OR Free Sandbox Patch Checklist */}
+        {activeNetworkLevel && ticketValidation ? (
+          <div
+            className={`mb-3.5 space-y-2.5 rounded-xl border px-3.5 py-3 ${
+              ticketValidation.isComplete
+                ? 'border-emerald-500/55 bg-emerald-500/[0.08]'
+                : 'border-amber-500/35 bg-slate-950/75'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-md border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-amber-200 uppercase">
+                    Active Ticket
+                  </span>
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    {activeNetworkLevel.title}
+                  </h2>
+                  <span
+                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] capitalize ${
+                      TICKET_DIFFICULTY_CLASSES[activeNetworkLevel.difficulty]
+                    }`}
+                  >
+                    {activeNetworkLevel.difficulty}
+                  </span>
+                  <span className="rounded-md border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                    OSI{' '}
+                    {activeNetworkLevel.osiLayerFocus
+                      .map((l) => `L${l}`)
+                      .join(' / ')}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    From: {activeNetworkLevel.ticketFrom}
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-300">
+                  {activeNetworkLevel.briefing}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ticketValidation.isComplete && (
+                  <span className="rounded-lg border border-emerald-400/65 bg-emerald-500/20 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-200">
+                    ★ Ticket Resolved!
+                  </span>
+                )}
+                {ticketValidation.isComplete && nextTicket && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadNetworkLevel(nextTicket);
+                      setShowTicketHint(false);
+                      playInstallSound();
+                    }}
+                    className="cursor-pointer rounded-lg border border-sky-400/55 bg-sky-500/20 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30"
+                  >
+                    Next Ticket →
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowTicketHint((prev) => !prev)}
+                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-amber-300 transition-colors hover:border-amber-400/50"
+                >
+                  {showTicketHint ? 'Hide Hint' : 'Show Hint'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exitNetworkLevel();
+                    setShowTicketHint(false);
+                    playRemoveSound();
+                  }}
+                  className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200"
+                >
+                  Sandbox
+                </button>
+              </div>
+            </div>
+
+            {showTicketHint && (
+              <div className="rounded-lg border border-amber-500/35 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-200">
+                <strong className="font-mono uppercase">Engineer Hint: </strong>
+                {activeNetworkLevel.hint}
+              </div>
+            )}
+
+            {/* Live Objective Checklist */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <span className="font-mono text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Objectives ({ticketValidation.completedCount}/
+                {ticketValidation.totalCount}):
+              </span>
+              {ticketValidation.checks.map((check) => (
+                <span
+                  key={check.id}
+                  title={check.detail}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-mono text-[11px] ${
+                    check.passed
+                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-800 bg-slate-900/80 text-slate-300'
+                  }`}
+                >
+                  <span>{check.passed ? '✓' : '○'}</span>
+                  <span>{check.label}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/55 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Sandbox Checklist:
+              </span>
+              {checklist.map((item) => (
+                <span
+                  key={item.id}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
+                    item.done
+                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                  }`}
+                >
+                  <span>{item.done ? '✓' : '○'}</span>
+                  <span>{item.label}</span>
+                </span>
+              ))}
+            </div>
+
+            {viewMode === 'world' && (
+              <div className="hidden items-center gap-2 font-mono text-[11px] text-slate-400 md:flex">
+                <kbd className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-200">
+                  WASD
+                </kbd>
+                <span>Move</span>
+                <span className="text-slate-700">·</span>
+                <kbd className="rounded border border-emerald-500/40 bg-emerald-950/60 px-1.5 py-0.5 text-emerald-300">
+                  E
+                </kbd>
+                <span>Inspect / Patch</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Main Viewport: Phaser 2D World & React Flow Live Topology */}
         <div className="studio-inset relative mx-auto aspect-[3/2] w-full max-w-[1020px] overflow-hidden rounded-xl bg-[#090d14]">
@@ -1242,7 +1549,9 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="studio-panel relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700/70 shadow-2xl"
+            className={`studio-panel relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-slate-700/70 shadow-2xl ${
+              inspectedDevice.id === 'workstation' ? 'max-w-4xl' : 'max-w-3xl'
+            }`}
           >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-4 border-b border-slate-800/90 px-5 py-4 sm:px-6">
@@ -1365,6 +1674,7 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                 workstationTab === 'config' && (
                   <>
                     <InterfaceConfigEditor
+                      key={`pc-01-${activeNetworkLevelId ?? 'sandbox'}`}
                       deviceId="pc-01"
                       portId="eth0"
                       allowDhcp
@@ -1421,6 +1731,7 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
               {/* Server Rack IPv4 Config Editor */}
               {inspectedDevice.id === 'server_rack' && (
                 <InterfaceConfigEditor
+                  key={`srv-01-${activeNetworkLevelId ?? 'sandbox'}`}
                   deviceId="srv-01"
                   portId="eth0"
                   allowDhcp={false}

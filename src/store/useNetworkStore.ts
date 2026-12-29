@@ -15,7 +15,82 @@ import type {
 } from '@/engine/network/types';
 import type { LabDeviceId } from '@/game/types';
 import { validateBuild } from '@/lib/compatibility';
+import {
+  VALIDATED_NETWORK_LEVELS,
+  type NetworkLevel,
+} from '@/schemas/networkLevelSchema';
 import { useGameStore } from '@/store/useGameStore';
+
+const COMPLETED_NET_LEVELS_STORAGE_KEY = 'devrig_completed_network_levels_v1';
+
+function readStoredCompletedNetworkLevels(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(COMPLETED_NET_LEVELS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string');
+    }
+  } catch {
+    // Ignore storage read failures
+  }
+  return [];
+}
+
+function writeStoredCompletedNetworkLevels(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      COMPLETED_NET_LEVELS_STORAGE_KEY,
+      JSON.stringify(ids),
+    );
+  } catch {
+    // Ignore storage write failures
+  }
+}
+
+/**
+ * Builds the starting devices & cables snapshot for a data-driven Network Lab ticket.
+ */
+export function buildTopologyForNetworkLevel(level: NetworkLevel): {
+  devices: Record<NetworkDeviceId, NetworkDevice>;
+  links: CableLink[];
+} {
+  const devices = createInitialNetworkDevices();
+
+  for (const [devId, portMap] of Object.entries(level.initialConfigs) as Array<
+    [
+      NetworkDeviceId,
+      Record<string, Partial<InterfaceConfig>> | undefined,
+    ]
+  >) {
+    if (!portMap) continue;
+    const targetDev = devices[devId];
+    if (!targetDev) continue;
+
+    for (const [portId, override] of Object.entries(portMap)) {
+      const existingIface = targetDev.interfaces[portId];
+      if (!existingIface) continue;
+      targetDev.interfaces[portId] = {
+        ...existingIface,
+        ...override,
+      };
+    }
+  }
+
+  const links: CableLink[] = level.initialCables.map((spec, idx) => ({
+    id: `lvl-${level.id}-cable-${idx + 1}`,
+    fromDevice: spec.fromDevice,
+    fromPort: spec.fromPort,
+    toDevice: spec.toDevice,
+    toPort: spec.toPort,
+    cableType: 'cat6a',
+    status: spec.status ?? 'up',
+  }));
+
+  return { devices, links };
+}
 
 export const LAB_TO_NETWORK_ID: Partial<Record<LabDeviceId, NetworkDeviceId>> = {
   workstation: 'pc-01',
@@ -201,6 +276,8 @@ export interface NetworkStoreState {
   pendingPatch: PendingPatchEndpoint | null;
   pingLogs: PingLogEntry[];
   lastPacketTrace: PacketTraceEvent | null;
+  activeNetworkLevelId: string | null;
+  completedNetworkLevels: string[];
 
   pickupCable: () => void;
   dropCable: () => void;
@@ -217,6 +294,10 @@ export interface NetworkStoreState {
   ) => void;
   runPing: (sourceId: NetworkDeviceId, targetIp: string) => PingResult;
   clearPingLogs: () => void;
+  loadNetworkLevel: (level: NetworkLevel) => void;
+  exitNetworkLevel: () => void;
+  markNetworkLevelComplete: (levelId: string) => void;
+  hydrateNetworkProgress: () => void;
   resetNetwork: () => void;
 }
 
@@ -265,6 +346,8 @@ export const useNetworkStore = create<NetworkStoreState>((set, get) => ({
   pendingPatch: null,
   pingLogs: [],
   lastPacketTrace: null,
+  activeNetworkLevelId: null,
+  completedNetworkLevels: [],
 
   pickupCable: () =>
     set({
@@ -492,7 +575,20 @@ export const useNetworkStore = create<NetworkStoreState>((set, get) => ({
 
   clearPingLogs: () => set({ pingLogs: [], lastPacketTrace: null }),
 
-  resetNetwork: () =>
+  loadNetworkLevel: (level) => {
+    const { devices, links } = buildTopologyForNetworkLevel(level);
+    set({
+      devices,
+      links,
+      carryingCable: false,
+      pendingPatch: null,
+      pingLogs: [],
+      lastPacketTrace: null,
+      activeNetworkLevelId: level.id,
+    });
+  },
+
+  exitNetworkLevel: () =>
     set({
       devices: createInitialNetworkDevices(),
       links: createInitialLinks(),
@@ -500,5 +596,51 @@ export const useNetworkStore = create<NetworkStoreState>((set, get) => ({
       pendingPatch: null,
       pingLogs: [],
       lastPacketTrace: null,
+      activeNetworkLevelId: null,
     }),
+
+  markNetworkLevelComplete: (levelId) =>
+    set((state) => {
+      if (state.completedNetworkLevels.includes(levelId)) {
+        return state;
+      }
+      const next = [...state.completedNetworkLevels, levelId];
+      writeStoredCompletedNetworkLevels(next);
+      return { completedNetworkLevels: next };
+    }),
+
+  hydrateNetworkProgress: () => {
+    const stored = readStoredCompletedNetworkLevels();
+    if (stored.length > 0) {
+      set({ completedNetworkLevels: stored });
+    }
+  },
+
+  resetNetwork: () => {
+    const activeId = get().activeNetworkLevelId;
+    if (activeId) {
+      const level = VALIDATED_NETWORK_LEVELS.find((l) => l.id === activeId);
+      if (level) {
+        const { devices, links } = buildTopologyForNetworkLevel(level);
+        set({
+          devices,
+          links,
+          carryingCable: false,
+          pendingPatch: null,
+          pingLogs: [],
+          lastPacketTrace: null,
+        });
+        return;
+      }
+    }
+
+    set({
+      devices: createInitialNetworkDevices(),
+      links: createInitialLinks(),
+      carryingCable: false,
+      pendingPatch: null,
+      pingLogs: [],
+      lastPacketTrace: null,
+    });
+  },
 }));
