@@ -1,5 +1,9 @@
 import { create } from 'zustand';
 import {
+  validateNetworkLevel,
+  type NetworkLevelValidationResult,
+} from '@/engine/network/levelValidator';
+import {
   findLayer2Path,
   getLinksForDevice,
   simulatePing,
@@ -276,8 +280,9 @@ export interface NetworkStoreState {
   pendingPatch: PendingPatchEndpoint | null;
   pingLogs: PingLogEntry[];
   lastPacketTrace: PacketTraceEvent | null;
-  activeNetworkLevelId: string | null;
-  completedNetworkLevels: string[];
+  activeLabId: string | null;
+  completedLabIds: string[];
+  configVersion: number;
 
   pickupCable: () => void;
   dropCable: () => void;
@@ -294,10 +299,11 @@ export interface NetworkStoreState {
   ) => void;
   runPing: (sourceId: NetworkDeviceId, targetIp: string) => PingResult;
   clearPingLogs: () => void;
-  loadNetworkLevel: (level: NetworkLevel) => void;
-  exitNetworkLevel: () => void;
-  markNetworkLevelComplete: (levelId: string) => void;
-  hydrateNetworkProgress: () => void;
+  loadLabTicket: (id: string) => void;
+  resetToSandbox: () => void;
+  evaluateActiveLab: () => NetworkLevelValidationResult | null;
+  markLabComplete: (id: string) => void;
+  hydrateLabProgress: () => void;
   resetNetwork: () => void;
 }
 
@@ -346,8 +352,9 @@ export const useNetworkStore = create<NetworkStoreState>((set, get) => ({
   pendingPatch: null,
   pingLogs: [],
   lastPacketTrace: null,
-  activeNetworkLevelId: null,
-  completedNetworkLevels: [],
+  activeLabId: null,
+  completedLabIds: [],
+  configVersion: 1,
 
   pickupCable: () =>
     set({
@@ -575,72 +582,107 @@ export const useNetworkStore = create<NetworkStoreState>((set, get) => ({
 
   clearPingLogs: () => set({ pingLogs: [], lastPacketTrace: null }),
 
-  loadNetworkLevel: (level) => {
+  loadLabTicket: (id) => {
+    const level = VALIDATED_NETWORK_LEVELS.find((l) => l.id === id);
+    if (!level) return;
     const { devices, links } = buildTopologyForNetworkLevel(level);
-    set({
+    set((state) => ({
       devices,
       links,
       carryingCable: false,
       pendingPatch: null,
       pingLogs: [],
       lastPacketTrace: null,
-      activeNetworkLevelId: level.id,
-    });
+      activeLabId: level.id,
+      configVersion: state.configVersion + 1,
+    }));
   },
 
-  exitNetworkLevel: () =>
-    set({
+  resetToSandbox: () =>
+    set((state) => ({
       devices: createInitialNetworkDevices(),
       links: createInitialLinks(),
       carryingCable: false,
       pendingPatch: null,
       pingLogs: [],
       lastPacketTrace: null,
-      activeNetworkLevelId: null,
-    }),
+      activeLabId: null,
+      configVersion: state.configVersion + 1,
+    })),
 
-  markNetworkLevelComplete: (levelId) =>
+  evaluateActiveLab: () => {
+    const state = get();
+    if (!state.activeLabId) return null;
+    const level = VALIDATED_NETWORK_LEVELS.find(
+      (l) => l.id === state.activeLabId,
+    );
+    if (!level) return null;
+
+    const { installedParts } = useGameStore.getState();
+    const pcHardwareReady = validateBuild(installedParts).isBootable;
+
+    const result = validateNetworkLevel(level, {
+      devices: state.devices,
+      links: state.links,
+      pcHardwareReady,
+    });
+
+    if (result.isComplete && !state.completedLabIds.includes(level.id)) {
+      const next = [...state.completedLabIds, level.id];
+      writeStoredCompletedNetworkLevels(next);
+      set({ completedLabIds: next });
+    }
+
+    return result;
+  },
+
+  markLabComplete: (id) =>
     set((state) => {
-      if (state.completedNetworkLevels.includes(levelId)) {
+      if (state.completedLabIds.includes(id)) {
         return state;
       }
-      const next = [...state.completedNetworkLevels, levelId];
+      const next = [...state.completedLabIds, id];
       writeStoredCompletedNetworkLevels(next);
-      return { completedNetworkLevels: next };
+      return { completedLabIds: next };
     }),
 
-  hydrateNetworkProgress: () => {
-    const stored = readStoredCompletedNetworkLevels();
+  hydrateLabProgress: () => {
+    const validIds = new Set(VALIDATED_NETWORK_LEVELS.map((l) => l.id));
+    const stored = readStoredCompletedNetworkLevels().filter((id) =>
+      validIds.has(id),
+    );
     if (stored.length > 0) {
-      set({ completedNetworkLevels: stored });
+      set({ completedLabIds: stored });
     }
   },
 
   resetNetwork: () => {
-    const activeId = get().activeNetworkLevelId;
+    const activeId = get().activeLabId;
     if (activeId) {
       const level = VALIDATED_NETWORK_LEVELS.find((l) => l.id === activeId);
       if (level) {
         const { devices, links } = buildTopologyForNetworkLevel(level);
-        set({
+        set((state) => ({
           devices,
           links,
           carryingCable: false,
           pendingPatch: null,
           pingLogs: [],
           lastPacketTrace: null,
-        });
+          configVersion: state.configVersion + 1,
+        }));
         return;
       }
     }
 
-    set({
+    set((state) => ({
       devices: createInitialNetworkDevices(),
       links: createInitialLinks(),
       carryingCable: false,
       pendingPatch: null,
       pingLogs: [],
       lastPacketTrace: null,
-    });
+      configVersion: state.configVersion + 1,
+    }));
   },
 }));

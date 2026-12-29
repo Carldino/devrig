@@ -66,6 +66,24 @@ export interface PingResult {
   warnings: string[];
 }
 
+export interface DnsLookupResult {
+  success: boolean;
+  sourceDevice: NetworkDeviceId;
+  domain: string;
+  dnsServer: string;
+  resolvedIp: string | null;
+  authoritative: boolean;
+  reason: string;
+  errorLayer: 1 | 2 | 3 | 7 | null;
+  underlyingErrorLayer: 1 | 2 | 3 | null;
+}
+
+export interface IpConflict {
+  conflictingDevice: NetworkDevice;
+  ip: string;
+  path: NetworkDeviceId[];
+}
+
 export interface PendingPatchEndpoint {
   deviceId: NetworkDeviceId;
   portId: string;

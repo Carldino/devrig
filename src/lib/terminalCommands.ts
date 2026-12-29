@@ -8,6 +8,7 @@ import {
 import {
   getBroadcastDomainPeers,
   getLinksForDevice,
+  simulateDnsLookup,
   simulatePing,
 } from '@/engine/network/simulator';
 import type {
@@ -193,15 +194,6 @@ const DEVRIG_ASCII_LOGO: readonly string[] = [
   '                           |___/ ',
   '      [ DEVRIG OS v0.4 TTY ]     ',
 ];
-
-const EXTERNAL_DNS_RECORDS: Record<string, string> = {
-  'google.com': '142.250.190.78',
-  'dns.google': '8.8.8.8',
-  'cloudflare.com': '1.1.1.1',
-  'one.one.one.one': '1.1.1.1',
-  'devrig.dev': '203.0.113.42',
-  'github.com': '140.82.121.4',
-};
 
 const ANSI_RESET = '\x1b[0m';
 const ANSI_TONE_PREFIX: Record<TerminalLineTone, string> = {
@@ -1433,80 +1425,67 @@ function runNslookupCommand(
   }
 
   const sourceId = network.sourceDeviceId ?? 'pc-01';
-  const sourceIface = network.topology.devices[sourceId]?.interfaces.eth0;
-  const dnsServer = sourceIface?.dns ?? '';
+  const lookup = simulateDnsLookup(network.topology, sourceId, domain);
 
-  if (!isValidIp(dnsServer)) {
-    return {
-      lines: [
-        {
-          text: ';; connection timed out; no valid nameserver configured in /etc/resolv.conf',
-          tone: 'error',
-        },
-        {
-          text: 'Hint: Set DNS Server on PC-01 to 192.168.1.50 (local lab DNS) or 8.8.8.8.',
-          tone: 'muted',
-        },
-      ],
-      action: 'none',
-    };
+  if (!lookup.success) {
+    const lines: TerminalOutputLine[] = [];
+
+    if (!lookup.dnsServer || !isValidIp(lookup.dnsServer)) {
+      lines.push({
+        text: ';; connection timed out; no valid nameserver configured in /etc/resolv.conf',
+        tone: 'error',
+      });
+    } else if (lookup.underlyingErrorLayer !== null) {
+      lines.push({
+        text: `;; connection timed out; DNS server ${lookup.dnsServer} could not be reached`,
+        tone: 'error',
+      });
+      lines.push({
+        text: `[OSI LAYER 7 / DNS ERROR] (Upstream OSI LAYER ${lookup.underlyingErrorLayer}) ${lookup.reason}`,
+        tone: 'warn',
+      });
+    } else {
+      lines.push({ text: `Server:   ${lookup.dnsServer}`, tone: 'info' });
+      lines.push({ text: `Address:  ${lookup.dnsServer}#53`, tone: 'muted' });
+      lines.push({ text: '' });
+      lines.push({
+        text: `** server can't find ${domain}: NXDOMAIN`,
+        tone: 'error',
+      });
+      lines.push({
+        text: `[OSI LAYER 7 / DNS ERROR] ${lookup.reason}`,
+        tone: 'warn',
+      });
+    }
+
+    if (!lines.some((l) => l.text.includes('/etc/resolv.conf'))) {
+      lines.push({
+        text: "Hint: Inspect 'cat /etc/resolv.conf' — internal .local domains require local lab DNS 192.168.1.50.",
+        tone: 'muted',
+      });
+    } else {
+      lines.push({
+        text: "Tip: Run 'cat /etc/resolv.conf' and verify PC-01's DNS Server (192.168.1.50 for .local lab domains).",
+        tone: 'muted',
+      });
+    }
+
+    return { lines, action: 'none' };
   }
-
-  // Verify DNS server is actually reachable over the live wired topology
-  const dnsReachability = simulatePing(network.topology, sourceId, dnsServer);
-  if (!dnsReachability.success) {
-    return {
-      lines: [
-        {
-          text: `;; connection timed out; DNS server ${dnsServer} could not be reached`,
-          tone: 'error',
-        },
-        {
-          text: `[OSI LAYER ${dnsReachability.errorLayer ?? '?'}] ${dnsReachability.reason}`,
-          tone: 'warn',
-        },
-      ],
-      action: 'none',
-    };
-  }
-
-  const srvIp = network.topology.devices['srv-01']?.interfaces.eth0?.ip || '192.168.1.50';
-  const gwIp = network.topology.devices['rtr-01']?.interfaces.lan0?.ip || '192.168.1.1';
-  const pcIp = sourceIface?.ip || '192.168.1.10';
-
-  const labRecords: Record<string, string> = {
-    'srv.devrig.local': srvIp,
-    'srv-rack-a.local': srvIp,
-    'ns1.devrig.lan': srvIp,
-    'gateway.local': gwIp,
-    'router.devrig.local': gwIp,
-    'pc-01.local': pcIp,
-    'pc-01.devrig.local': pcIp,
-    ...EXTERNAL_DNS_RECORDS,
-  };
-
-  const resolvedIp = labRecords[domain];
 
   const lines: TerminalOutputLine[] = [
-    { text: `Server:   ${dnsServer}`, tone: 'info' },
-    { text: `Address:  ${dnsServer}#53`, tone: 'muted' },
+    { text: `Server:   ${lookup.dnsServer}`, tone: 'info' },
+    { text: `Address:  ${lookup.dnsServer}#53`, tone: 'muted' },
     { text: '' },
-  ];
-
-  if (resolvedIp) {
-    lines.push({ text: 'Non-authoritative answer:', tone: 'muted' });
-    lines.push({ text: `Name:     ${domain}`, tone: 'default' });
-    lines.push({ text: `Address:  ${resolvedIp}`, tone: 'accent' });
-  } else {
-    lines.push({
-      text: `** server can't find ${domain}: NXDOMAIN`,
-      tone: 'warn',
-    });
-    lines.push({
-      text: 'Known lab domains: srv.devrig.local, gateway.local, google.com, cloudflare.com',
+    {
+      text: lookup.authoritative
+        ? 'Authoritative answer (Lab DNS):'
+        : 'Non-authoritative answer:',
       tone: 'muted',
-    });
-  }
+    },
+    { text: `Name:     ${lookup.domain}`, tone: 'default' },
+    { text: `Address:  ${lookup.resolvedIp}`, tone: 'accent' },
+  ];
 
   return { lines, action: 'none' };
 }

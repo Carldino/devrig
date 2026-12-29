@@ -1,11 +1,12 @@
 [
   {
     "id": "net-01-desk-onboarding",
+    "order": 1,
     "title": "New Desk Onboarding",
     "difficulty": "beginner",
     "ticketFrom": "Lab Lead — Alex",
-    "briefing": "A new engineer workstation (PC-01) was just placed at Desk C, but it cannot reach our internal server SRV-RACK-A (192.168.1.50). Check the physical Ethernet cabling and restore LAN connectivity.",
-    "hint": "Pick up a Cat6A patch cable from CAB-BIN (or open PC-01 -> eth0) and patch PC-01 (eth0) into an open port on Core Switch SW-01. Then verify with 'ping 192.168.1.50' in PC-01's XTerm shell.",
+    "briefing": "A new engineer workstation (PC-01) was placed at Desk C, but it cannot reach our internal server SRV-RACK-A (192.168.1.50). Check the physical Ethernet cabling and restore LAN connectivity.",
+    "hint": "Pick up a Cat6A patch cable from CAB-BIN (or open PC-01 -> eth0) and patch PC-01 (eth0) into an open port on Core Switch SW-01. Verify with 'ping 192.168.1.50' in PC-01's XTerm shell.",
     "osiLayerFocus": [1, 3],
     "initialCables": [
       {
@@ -58,11 +59,12 @@
   },
   {
     "id": "net-02-no-internet-wan",
+    "order": 2,
     "title": "No Internet Access",
     "difficulty": "beginner",
     "ticketFrom": "NOC Ops — Priya",
-    "briefing": "Everyone on the lab LAN can ping SRV-RACK-A and the gateway (192.168.1.1), but all external traffic to 8.8.8.8 drops at the edge router. Trace the route and restore our ISP uplink.",
-    "hint": "Run 'traceroute 8.8.8.8' on PC-01 to see traffic halt at RTR-01. Patch RTR-01 (wan0) to the Wall Patch Drop WJ-01 (drop0) so NAT traffic can exit to the ISP.",
+    "briefing": "Everyone on the lab LAN can ping SRV-RACK-A and the gateway (192.168.1.1), but all external traffic to 8.8.8.8 drops at the edge router. Trace the route and restore our WAN uplink.",
+    "hint": "Run 'traceroute 8.8.8.8' on PC-01 to see traffic halt at RTR-01. Patch RTR-01 (wan0) to Wall Patch Drop WJ-01 (drop0) so NAT traffic can exit to the ISP.",
     "osiLayerFocus": [1],
     "initialCables": [
       {
@@ -108,19 +110,80 @@
       {
         "id": "obj-ping-wan",
         "type": "ping_success",
-        "label": "Reach external internet host (8.8.8.8) from PC-01",
+        "label": "Ping external host 8.8.8.8 from PC-01",
         "sourceDevice": "pc-01",
         "targetIp": "8.8.8.8"
       }
     ]
   },
   {
-    "id": "net-03-wrong-subnet",
-    "title": "Wrong Subnet Mystery",
+    "id": "net-03-double-fault-triage",
+    "order": 3,
+    "title": "Double Fault Triage",
     "difficulty": "intermediate",
+    "ticketFrom": "Floor Tech — Devon",
+    "briefing": "After rack maintenance, PC-01 lost both LAN and Internet access. Two separate physical cables are unplugged in the path. Isolate each break hop-by-hop with ping/traceroute and restore reachability to 8.8.8.8.",
+    "hint": "Start at Layer 1 on PC-01: patch PC-01 (eth0) -> SW-01 first. Then run 'traceroute 8.8.8.8' — traffic now reaches SW-01 and halts because RTR-01 (lan0) is also unplugged from SW-01!",
+    "osiLayerFocus": [1],
+    "initialCables": [
+      {
+        "fromDevice": "srv-01",
+        "fromPort": "eth0",
+        "toDevice": "sw-01",
+        "toPort": "lan2"
+      },
+      {
+        "fromDevice": "rtr-01",
+        "fromPort": "wan0",
+        "toDevice": "wj-01",
+        "toPort": "drop0"
+      }
+    ],
+    "initialConfigs": {
+      "pc-01": {
+        "eth0": {
+          "ip": "192.168.1.10",
+          "subnetMask": "255.255.255.0",
+          "gateway": "192.168.1.1",
+          "dns": "192.168.1.50",
+          "dhcp": false
+        }
+      }
+    },
+    "objectives": [
+      {
+        "id": "obj-triage-pc-sw",
+        "type": "cable_linked",
+        "label": "Patch PC-01 (eth0) to Core Switch SW-01",
+        "fromDevice": "pc-01",
+        "fromPort": "eth0",
+        "toDevice": "sw-01"
+      },
+      {
+        "id": "obj-triage-sw-rtr",
+        "type": "cable_linked",
+        "label": "Patch SW-01 to Router RTR-01 (lan0)",
+        "fromDevice": "rtr-01",
+        "fromPort": "lan0",
+        "toDevice": "sw-01"
+      },
+      {
+        "id": "obj-triage-wan",
+        "type": "ping_success",
+        "label": "Reach external internet host 8.8.8.8",
+        "sourceDevice": "pc-01",
+        "targetIp": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "id": "net-04-wrong-subnet",
+    "order": 4,
+    "title": "Wrong Subnet Mystery",
+    "difficulty": "beginner",
     "ticketFrom": "DevOps Engineer — Maya",
-    "briefing": "All Ethernet cables are patched and link lights are green, yet PC-01 cannot reach the gateway, internal server, or internet. Inspect PC-01 with 'ip addr' and fix its IPv4 subnet configuration.",
-    "hint": "PC-01 is configured as 192.168.2.10/24, which is outside the lab's 192.168.1.0/24 subnet. Open PC-01 -> Ports & IPv4 Config and change its IPv4 address to a free 192.168.1.x address (e.g. 192.168.1.10).",
+    "briefing": "All Ethernet cables are patched and link lights are green, yet PC-01 cannot reach SRV-RACK-A or the internet. Diagnose PC-01 with 'ip addr' and 'ping', then move it into the lab's 192.168.1.0/24 subnet.",
+    "hint": "PC-01 is configured as 192.168.2.10/24, which is outside 192.168.1.0/24. Open PC-01 -> Ports & IPv4 Config and change its IPv4 address to an unused 192.168.1.x address (e.g. 192.168.1.10).",
     "osiLayerFocus": [3],
     "initialCables": [
       {
@@ -161,21 +224,14 @@
     },
     "objectives": [
       {
-        "id": "obj-ping-gw",
-        "type": "ping_success",
-        "label": "Reach Gateway RTR-01 (192.168.1.1)",
-        "sourceDevice": "pc-01",
-        "targetIp": "192.168.1.1"
-      },
-      {
-        "id": "obj-ping-srv",
+        "id": "obj-subnet-srv",
         "type": "ping_success",
         "label": "Reach SRV-RACK-A (192.168.1.50)",
         "sourceDevice": "pc-01",
         "targetIp": "192.168.1.50"
       },
       {
-        "id": "obj-ping-ext",
+        "id": "obj-subnet-wan",
         "type": "ping_success",
         "label": "Reach external host 8.8.8.8",
         "sourceDevice": "pc-01",
@@ -184,11 +240,75 @@
     ]
   },
   {
-    "id": "net-04-broken-gateway",
+    "id": "net-05-narrow-subnet-mask",
+    "order": 5,
+    "title": "Narrow Subnet Mask Trap",
+    "difficulty": "intermediate",
+    "ticketFrom": "Network Architect — Elena",
+    "briefing": "Strange report: PC-01 (192.168.1.10) can ping the gateway (192.168.1.1) and 8.8.8.8 just fine, yet it cannot reach SRV-RACK-A (192.168.1.50) sitting on the exact same switch! Inspect the CIDR prefix in 'ip addr' and fix the subnet mask.",
+    "hint": "PC-01 has subnet mask 255.255.255.240 (/28), which only covers hosts .1–.14! That cuts off .50 as 'off-subnet'. Change PC-01's Subnet Mask to 255.255.255.0 (/24) and re-test both pings.",
+    "osiLayerFocus": [3],
+    "initialCables": [
+      {
+        "fromDevice": "pc-01",
+        "fromPort": "eth0",
+        "toDevice": "sw-01",
+        "toPort": "lan1"
+      },
+      {
+        "fromDevice": "srv-01",
+        "fromPort": "eth0",
+        "toDevice": "sw-01",
+        "toPort": "lan2"
+      },
+      {
+        "fromDevice": "rtr-01",
+        "fromPort": "lan0",
+        "toDevice": "sw-01",
+        "toPort": "lan3"
+      },
+      {
+        "fromDevice": "rtr-01",
+        "fromPort": "wan0",
+        "toDevice": "wj-01",
+        "toPort": "drop0"
+      }
+    ],
+    "initialConfigs": {
+      "pc-01": {
+        "eth0": {
+          "ip": "192.168.1.10",
+          "subnetMask": "255.255.255.240",
+          "gateway": "192.168.1.1",
+          "dns": "192.168.1.50",
+          "dhcp": false
+        }
+      }
+    },
+    "objectives": [
+      {
+        "id": "obj-mask-srv",
+        "type": "ping_success",
+        "label": "Fix mask to /24 and ping SRV-RACK-A (192.168.1.50)",
+        "sourceDevice": "pc-01",
+        "targetIp": "192.168.1.50"
+      },
+      {
+        "id": "obj-mask-wan",
+        "type": "ping_success",
+        "label": "Verify internet reachability (8.8.8.8)",
+        "sourceDevice": "pc-01",
+        "targetIp": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "id": "net-06-broken-gateway",
+    "order": 6,
     "title": "Broken Default Gateway",
     "difficulty": "intermediate",
     "ticketFrom": "Systems Admin — Carlos",
-    "briefing": "PC-01 can reach SRV-RACK-A on the local LAN just fine, so Layer 1 and Layer 2 are healthy — but outbound traffic to 8.8.8.8 fails. Check the routing table ('ip route') and fix the gateway.",
+    "briefing": "PC-01 can reach SRV-RACK-A (.50) on the local LAN just fine, so Layer 1 and Layer 2 are healthy — yet all outbound traffic to 8.8.8.8 fails. Inspect 'ip route' and repair the default gateway.",
     "hint": "Run 'ip route' on PC-01: its default gateway points to 192.168.1.254, which does not exist. Update PC-01's Default Gateway to RTR-01's LAN address (192.168.1.1).",
     "osiLayerFocus": [3],
     "initialCables": [
@@ -230,37 +350,30 @@
     },
     "objectives": [
       {
-        "id": "obj-lan-ok",
+        "id": "obj-gw-lan",
         "type": "ping_success",
         "label": "Maintain LAN connectivity to SRV-RACK-A (192.168.1.50)",
         "sourceDevice": "pc-01",
         "targetIp": "192.168.1.50"
       },
       {
-        "id": "obj-wan-ok",
+        "id": "obj-gw-wan",
         "type": "ping_success",
-        "label": "Fix Default Gateway and reach 8.8.8.8",
+        "label": "Fix Default Gateway (192.168.1.1) and ping 8.8.8.8",
         "sourceDevice": "pc-01",
         "targetIp": "8.8.8.8"
-      },
-      {
-        "id": "obj-dns-ok",
-        "type": "valid_dns",
-        "label": "Confirm valid & reachable DNS server on PC-01",
-        "deviceId": "pc-01",
-        "portId": "eth0",
-        "requireReachable": true
       }
     ]
   },
   {
-    "id": "net-05-ip-conflict",
+    "id": "net-07-ip-conflict",
+    "order": 7,
     "title": "IP Address Conflict",
-    "difficulty": "advanced",
+    "difficulty": "intermediate",
     "ticketFrom": "Infrastructure Lead — Jordan",
-    "briefing": "Users report intermittent drops and ARP collisions ever since PC-01 came online. Diagnose why traffic from PC-01 is failing on the LAN, assign a unique host IP, and confirm both internal and external reachability.",
-    "hint": "PC-01 was accidentally assigned 192.168.1.50 — the exact same IP as SRV-RACK-A! Change PC-01's IPv4 address to an unused host address (e.g. 192.168.1.20) or switch to DHCP.",
-    "osiLayerFocus": [2, 3],
+    "briefing": "Packets drop immediately with ARP/IP collision alerts ever since PC-01 came online. Diagnose the duplicate IPv4 address on the LAN, assign PC-01 a unique host IP in 192.168.1.0/24, and verify both internal and external connectivity.",
+    "hint": "PC-01 was assigned 192.168.1.50 — colliding directly with SRV-RACK-A! Change PC-01's IPv4 address to an unused host address (e.g. 192.168.1.20) or enable DHCP.",
+    "osiLayerFocus": [3],
     "initialCables": [
       {
         "fromDevice": "pc-01",
@@ -300,26 +413,96 @@
     },
     "objectives": [
       {
-        "id": "obj-resolve-srv",
+        "id": "obj-conflict-clear",
+        "type": "no_ip_conflict",
+        "label": "Eliminate duplicate IP conflict on PC-01",
+        "deviceId": "pc-01"
+      },
+      {
+        "id": "obj-conflict-srv",
         "type": "ping_success",
-        "label": "Resolve conflict and reach SRV-RACK-A (192.168.1.50)",
+        "label": "Ping SRV-RACK-A (192.168.1.50)",
         "sourceDevice": "pc-01",
         "targetIp": "192.168.1.50"
       },
       {
-        "id": "obj-resolve-wan",
+        "id": "obj-conflict-wan",
         "type": "ping_success",
         "label": "Verify internet routing to 8.8.8.8",
         "sourceDevice": "pc-01",
         "targetIp": "8.8.8.8"
+      }
+    ]
+  },
+  {
+    "id": "net-08-dns-wont-resolve",
+    "order": 8,
+    "title": "Hostname Won't Resolve",
+    "difficulty": "advanced",
+    "ticketFrom": "Platform SRE — Kai",
+    "briefing": "Raw IP pings to SRV-RACK-A (192.168.1.50) and 8.8.8.8 work great, so Layers 1–3 are solid — but internal services fail whenever accessed by hostname! Diagnose with 'cat /etc/resolv.conf' and 'nslookup srv.devrig.local', then restore Layer 7 DNS resolution.",
+    "hint": "Inspect 'cat /etc/resolv.conf': PC-01 points to unreachable nameserver 192.168.99.99. Open PC-01 -> Ports & IPv4 Config and set DNS Server to local lab DNS 192.168.1.50 (SRV-RACK-A), then verify with 'nslookup srv.devrig.local'.",
+    "osiLayerFocus": [7],
+    "initialCables": [
+      {
+        "fromDevice": "pc-01",
+        "fromPort": "eth0",
+        "toDevice": "sw-01",
+        "toPort": "lan1"
       },
       {
-        "id": "obj-resolve-dns",
-        "type": "valid_dns",
-        "label": "Verify reachable DNS configuration on PC-01",
-        "deviceId": "pc-01",
-        "portId": "eth0",
-        "requireReachable": true
+        "fromDevice": "srv-01",
+        "fromPort": "eth0",
+        "toDevice": "sw-01",
+        "toPort": "lan2"
+      },
+      {
+        "fromDevice": "rtr-01",
+        "fromPort": "lan0",
+        "toDevice": "sw-01",
+        "toPort": "lan3"
+      },
+      {
+        "fromDevice": "rtr-01",
+        "fromPort": "wan0",
+        "toDevice": "wj-01",
+        "toPort": "drop0"
+      }
+    ],
+    "initialConfigs": {
+      "pc-01": {
+        "eth0": {
+          "ip": "192.168.1.10",
+          "subnetMask": "255.255.255.0",
+          "gateway": "192.168.1.1",
+          "dns": "192.168.99.99",
+          "dhcp": false
+        }
+      }
+    },
+    "objectives": [
+      {
+        "id": "obj-dns-l3-healthy",
+        "type": "ping_success",
+        "label": "Confirm Layer 3 routing to 8.8.8.8",
+        "sourceDevice": "pc-01",
+        "targetIp": "8.8.8.8"
+      },
+      {
+        "id": "obj-dns-srv",
+        "type": "dns_resolves",
+        "label": "Resolve srv.devrig.local to 192.168.1.50",
+        "sourceDevice": "pc-01",
+        "domain": "srv.devrig.local",
+        "expectedIp": "192.168.1.50"
+      },
+      {
+        "id": "obj-dns-gw",
+        "type": "dns_resolves",
+        "label": "Resolve gateway.local to 192.168.1.1",
+        "sourceDevice": "pc-01",
+        "domain": "gateway.local",
+        "expectedIp": "192.168.1.1"
       }
     ]
   }

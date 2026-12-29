@@ -43,6 +43,7 @@ import {
 import {
   VALIDATED_NETWORK_LEVELS,
   type NetworkLevelDifficulty,
+  type OsiLayerFocus,
 } from '@/schemas/networkLevelSchema';
 import { useGameStore, type InstalledParts } from '@/store/useGameStore';
 import {
@@ -92,6 +93,13 @@ const TICKET_DIFFICULTY_CLASSES: Record<NetworkLevelDifficulty, string> = {
   beginner: 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300',
   intermediate: 'border-sky-500/40 bg-sky-500/12 text-sky-300',
   advanced: 'border-amber-500/40 bg-amber-500/12 text-amber-300',
+};
+
+const OSI_LAYER_BADGE_CLASSES: Record<OsiLayerFocus, string> = {
+  1: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
+  2: 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300',
+  3: 'border-sky-500/35 bg-sky-500/10 text-sky-300',
+  7: 'border-violet-500/40 bg-violet-500/15 text-violet-300',
 };
 
 const InterfaceFormSchema = z.object({
@@ -574,8 +582,8 @@ const LAB_TERMINAL_PRESETS = [
   { label: 'ping 8.8.8.8', cmd: 'ping 8.8.8.8' },
   { label: 'traceroute 8.8.8.8', cmd: 'traceroute 8.8.8.8' },
   { label: 'arp -a', cmd: 'arp -a' },
+  { label: 'resolv.conf', cmd: 'cat /etc/resolv.conf' },
   { label: 'nslookup srv', cmd: 'nslookup srv.devrig.local' },
-  { label: 'neofetch', cmd: 'neofetch' },
   { label: 'clear', cmd: 'clear' },
 ];
 
@@ -913,6 +921,10 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
     useState<WorkstationModalTab>('config');
   const [ticketsDrawerOpen, setTicketsDrawerOpen] = useState(false);
   const [showTicketHint, setShowTicketHint] = useState(false);
+  const [verifyFeedback, setVerifyFeedback] = useState<{
+    text: string;
+    tone: 'emerald' | 'amber';
+  } | null>(null);
   const [nearbyDevice, setNearbyDevice] = useState<LabDeviceInfo | null>(null);
   const [inspectedDevice, setInspectedDevice] = useState<LabDeviceInfo | null>(
     null,
@@ -932,34 +944,28 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
   const links = useNetworkStore((s) => s.links);
   const carryingCable = useNetworkStore((s) => s.carryingCable);
   const pendingPatch = useNetworkStore((s) => s.pendingPatch);
-  const activeNetworkLevelId = useNetworkStore((s) => s.activeNetworkLevelId);
-  const completedNetworkLevels = useNetworkStore(
-    (s) => s.completedNetworkLevels,
-  );
+  const activeLabId = useNetworkStore((s) => s.activeLabId);
+  const completedLabIds = useNetworkStore((s) => s.completedLabIds);
+  const configVersion = useNetworkStore((s) => s.configVersion);
   const dropCable = useNetworkStore((s) => s.dropCable);
-  const loadNetworkLevel = useNetworkStore((s) => s.loadNetworkLevel);
-  const exitNetworkLevel = useNetworkStore((s) => s.exitNetworkLevel);
-  const markNetworkLevelComplete = useNetworkStore(
-    (s) => s.markNetworkLevelComplete,
-  );
-  const hydrateNetworkProgress = useNetworkStore(
-    (s) => s.hydrateNetworkProgress,
-  );
+  const loadLabTicket = useNetworkStore((s) => s.loadLabTicket);
+  const resetToSandbox = useNetworkStore((s) => s.resetToSandbox);
+  const evaluateActiveLab = useNetworkStore((s) => s.evaluateActiveLab);
+  const markLabComplete = useNetworkStore((s) => s.markLabComplete);
+  const hydrateLabProgress = useNetworkStore((s) => s.hydrateLabProgress);
   const resetNetwork = useNetworkStore((s) => s.resetNetwork);
 
   // SSR-safe localStorage hydration for completed Lab Tickets
   useEffect(() => {
-    hydrateNetworkProgress();
-  }, [hydrateNetworkProgress]);
+    hydrateLabProgress();
+  }, [hydrateLabProgress]);
 
   const activeNetworkLevel = useMemo(
     () =>
-      activeNetworkLevelId
-        ? VALIDATED_NETWORK_LEVELS.find(
-            (lvl) => lvl.id === activeNetworkLevelId,
-          ) ?? null
+      activeLabId
+        ? VALIDATED_NETWORK_LEVELS.find((lvl) => lvl.id === activeLabId) ?? null
         : null,
-    [activeNetworkLevelId],
+    [activeLabId],
   );
 
   const ticketValidation = useMemo(() => {
@@ -985,16 +991,16 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
     if (
       activeNetworkLevel &&
       ticketValidation?.isComplete &&
-      !completedNetworkLevels.includes(activeNetworkLevel.id)
+      !completedLabIds.includes(activeNetworkLevel.id)
     ) {
-      markNetworkLevelComplete(activeNetworkLevel.id);
+      markLabComplete(activeNetworkLevel.id);
       playBiosBeep(true);
     }
   }, [
     activeNetworkLevel,
     ticketValidation?.isComplete,
-    completedNetworkLevels,
-    markNetworkLevelComplete,
+    completedLabIds,
+    markLabComplete,
   ]);
 
   const handleOpenDeviceModal = useCallback((device: LabDeviceInfo) => {
@@ -1039,20 +1045,23 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
     };
   }, [handleOpenDeviceModal]);
 
-  // Pause Phaser character movement whenever an inspection modal is open or Topology View is active
+  // Pause Phaser character movement whenever a modal or tickets drawer is open, or Topology View is active
   useEffect(() => {
     sceneRef.current?.setInteractionLocked(
-      Boolean(inspectedDevice) || viewMode !== 'world',
+      Boolean(inspectedDevice) || ticketsDrawerOpen || viewMode !== 'world',
     );
-  }, [inspectedDevice, viewMode]);
+  }, [inspectedDevice, ticketsDrawerOpen, viewMode]);
 
-  // ESC closes active modal OR drops carried cable when walking
+  // ESC closes active modal, collapses Lab Tickets drawer, OR drops carried cable when walking
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (inspectedDevice) {
         event.preventDefault();
         handleCloseModal();
+      } else if (ticketsDrawerOpen) {
+        event.preventDefault();
+        setTicketsDrawerOpen(false);
       } else if (carryingCable || pendingPatch) {
         event.preventDefault();
         dropCable();
@@ -1061,7 +1070,14 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inspectedDevice, carryingCable, pendingPatch, handleCloseModal, dropCable]);
+  }, [
+    inspectedDevice,
+    ticketsDrawerOpen,
+    carryingCable,
+    pendingPatch,
+    handleCloseModal,
+    dropCable,
+  ]);
 
   const stationBadges = useMemo(() => Object.values(LAB_DEVICES), []);
 
@@ -1151,7 +1167,10 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setTicketsDrawerOpen((open) => !open)}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setTicketsDrawerOpen((open) => !open);
+              }}
               className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
                 ticketsDrawerOpen || activeNetworkLevel
                   ? 'border-amber-400/55 bg-amber-500/15 text-amber-200'
@@ -1160,7 +1179,7 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
             >
               <span>Lab Tickets</span>
               <span className="rounded bg-black/35 px-1.5 py-0.5 font-mono text-[10px]">
-                {completedNetworkLevels.length}/{VALIDATED_NETWORK_LEVELS.length}
+                {completedLabIds.length}/{VALIDATED_NETWORK_LEVELS.length}
               </span>
             </button>
 
@@ -1199,8 +1218,10 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
 
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                e.currentTarget.blur();
                 resetNetwork();
+                setVerifyFeedback(null);
                 playRemoveSound();
               }}
               className="studio-inset cursor-pointer rounded-xl px-3 py-1.5 font-mono text-[11px] text-slate-400 transition-colors hover:border-rose-500/40 hover:text-rose-300"
@@ -1217,23 +1238,27 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
 
         {/* Collapsible Lab Tickets Selector Drawer */}
         {ticketsDrawerOpen && (
-          <div className="mb-3.5 rounded-xl border border-slate-700/80 bg-slate-950/85 p-3.5">
+          <div className="mb-3.5 rounded-xl border border-slate-700/80 bg-slate-950/90 p-3.5">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-xs font-semibold tracking-wider text-amber-300 uppercase">
-                  Network Engineering Lab Tickets (Data-Driven)
+                  Floor 01 Network Lab Tickets ({completedLabIds.length}/
+                  {VALIDATED_NETWORK_LEVELS.length} Solved)
                 </h2>
                 <p className="text-[11px] text-slate-400">
-                  Select a troubleshooting ticket to seed real OSI Layer 1–3
+                  Select a ticket to seed real OSI Layer 1, 2, 3, or 7 (DNS)
                   faults, or switch back to Free Sandbox.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setTicketsDrawerOpen(false)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setTicketsDrawerOpen(false);
+                }}
                 className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-400 hover:text-slate-200"
               >
-                Hide Drawer
+                ESC · Close
               </button>
             </div>
 
@@ -1241,13 +1266,15 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
               {/* Free Sandbox Option */}
               <button
                 type="button"
-                onClick={() => {
-                  exitNetworkLevel();
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  resetToSandbox();
                   setShowTicketHint(false);
+                  setVerifyFeedback(null);
                   setTicketsDrawerOpen(false);
                   playInstallSound();
                 }}
-                className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                className={`cursor-pointer rounded-xl border p-2.5 text-left transition-all ${
                   !activeNetworkLevel
                     ? 'border-emerald-400/70 bg-emerald-500/12'
                     : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
@@ -1267,22 +1294,24 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                 </p>
               </button>
 
-              {/* 5 Data-Driven Tickets from networkLevels.json */}
-              {VALIDATED_NETWORK_LEVELS.map((level, idx) => {
+              {/* 8 Floor 01 Data-Driven Tickets from networkLevels.json */}
+              {VALIDATED_NETWORK_LEVELS.map((level) => {
                 const isActive = activeNetworkLevel?.id === level.id;
-                const isSolved = completedNetworkLevels.includes(level.id);
+                const isSolved = completedLabIds.includes(level.id);
 
                 return (
                   <button
                     key={level.id}
                     type="button"
-                    onClick={() => {
-                      loadNetworkLevel(level);
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      loadLabTicket(level.id);
                       setShowTicketHint(false);
+                      setVerifyFeedback(null);
                       setTicketsDrawerOpen(false);
                       playInstallSound();
                     }}
-                    className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                    className={`cursor-pointer rounded-xl border p-2.5 text-left transition-all ${
                       isActive
                         ? 'border-amber-400/70 bg-amber-500/12'
                         : isSolved
@@ -1292,7 +1321,7 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-semibold text-slate-100">
-                        #{idx + 1} {level.title}
+                        #{level.order} {level.title}
                       </span>
                       <span
                         className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] capitalize ${
@@ -1301,15 +1330,20 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                             : TICKET_DIFFICULTY_CLASSES[level.difficulty]
                         }`}
                       >
-                        {isSolved ? '✓ Solved' : level.difficulty}
+                        {isSolved ? '✓ PASS' : level.difficulty}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5 font-mono text-[10px] text-slate-400">
-                      <span>{level.ticketFrom}</span>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-400">
+                      <span className="truncate">{level.ticketFrom}</span>
                       <span>·</span>
-                      <span className="text-sky-300">
-                        OSI {level.osiLayerFocus.map((l) => `L${l}`).join('/')}
-                      </span>
+                      {level.osiLayerFocus.map((layer) => (
+                        <span
+                          key={layer}
+                          className={`rounded border px-1 py-0.2 ${OSI_LAYER_BADGE_CLASSES[layer]}`}
+                        >
+                          L{layer}
+                        </span>
+                      ))}
                     </div>
                   </button>
                 );
@@ -1331,7 +1365,8 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-md border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-amber-200 uppercase">
-                    Active Ticket
+                    Ticket #{activeNetworkLevel.order}/
+                    {VALIDATED_NETWORK_LEVELS.length}
                   </span>
                   <h2 className="text-sm font-semibold text-slate-100">
                     {activeNetworkLevel.title}
@@ -1343,12 +1378,14 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                   >
                     {activeNetworkLevel.difficulty}
                   </span>
-                  <span className="rounded-md border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                    OSI{' '}
-                    {activeNetworkLevel.osiLayerFocus
-                      .map((l) => `L${l}`)
-                      .join(' / ')}
-                  </span>
+                  {activeNetworkLevel.osiLayerFocus.map((layer) => (
+                    <span
+                      key={layer}
+                      className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${OSI_LAYER_BADGE_CLASSES[layer]}`}
+                    >
+                      OSI L{layer}
+                    </span>
+                  ))}
                   <span className="font-mono text-[11px] text-slate-400">
                     From: {activeNetworkLevel.ticketFrom}
                   </span>
@@ -1359,17 +1396,47 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {ticketValidation.isComplete && (
+                {ticketValidation.isComplete ? (
                   <span className="rounded-lg border border-emerald-400/65 bg-emerald-500/20 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-200">
-                    ★ Ticket Resolved!
+                    ★ Verified &amp; Complete
                   </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      const res = evaluateActiveLab();
+                      if (!res) return;
+                      if (res.isComplete) {
+                        playBiosBeep(true);
+                        setVerifyFeedback({
+                          text: 'All objectives verified! Ticket marked complete.',
+                          tone: 'emerald',
+                        });
+                      } else {
+                        playRemoveSound();
+                        const firstPending = res.checks.find((c) => !c.passed);
+                        setVerifyFeedback({
+                          text: firstPending
+                            ? `Pending: ${firstPending.label} — ${firstPending.detail}`
+                            : 'Some objectives are still pending.',
+                          tone: 'amber',
+                        });
+                      }
+                    }}
+                    className="cursor-pointer rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-500/25"
+                  >
+                    Verify Ticket
+                  </button>
                 )}
                 {ticketValidation.isComplete && nextTicket && (
                   <button
                     type="button"
-                    onClick={() => {
-                      loadNetworkLevel(nextTicket);
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      loadLabTicket(nextTicket.id);
                       setShowTicketHint(false);
+                      setVerifyFeedback(null);
                       playInstallSound();
                     }}
                     className="cursor-pointer rounded-lg border border-sky-400/55 bg-sky-500/20 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30"
@@ -1379,16 +1446,21 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                 )}
                 <button
                   type="button"
-                  onClick={() => setShowTicketHint((prev) => !prev)}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setShowTicketHint((prev) => !prev);
+                  }}
                   className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-amber-300 transition-colors hover:border-amber-400/50"
                 >
                   {showTicketHint ? 'Hide Hint' : 'Show Hint'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    exitNetworkLevel();
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    resetToSandbox();
                     setShowTicketHint(false);
+                    setVerifyFeedback(null);
                     playRemoveSound();
                   }}
                   className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200"
@@ -1398,6 +1470,18 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
               </div>
             </div>
 
+            {verifyFeedback && !ticketValidation.isComplete && (
+              <div
+                className={`rounded-lg border px-3 py-1.5 font-mono text-[11px] ${
+                  verifyFeedback.tone === 'emerald'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/35 bg-amber-500/[0.08] text-amber-200'
+                }`}
+              >
+                {verifyFeedback.text}
+              </div>
+            )}
+
             {showTicketHint && (
               <div className="rounded-lg border border-amber-500/35 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-200">
                 <strong className="font-mono uppercase">Engineer Hint: </strong>
@@ -1405,7 +1489,7 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
               </div>
             )}
 
-            {/* Live Objective Checklist */}
+            {/* Live Objective Checklist (PASS / PENDING) */}
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <span className="font-mono text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
                 Objectives ({ticketValidation.completedCount}/
@@ -1421,7 +1505,15 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                       : 'border-slate-800 bg-slate-900/80 text-slate-300'
                   }`}
                 >
-                  <span>{check.passed ? '✓' : '○'}</span>
+                  <span
+                    className={`rounded px-1 py-0.2 text-[9px] font-bold tracking-wider uppercase ${
+                      check.passed
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {check.passed ? 'PASS' : 'PENDING'}
+                  </span>
                   <span>{check.label}</span>
                 </span>
               ))}
@@ -1674,7 +1766,7 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                 workstationTab === 'config' && (
                   <>
                     <InterfaceConfigEditor
-                      key={`pc-01-${activeNetworkLevelId ?? 'sandbox'}`}
+                      key={`pc-01-${activeLabId ?? 'sandbox'}-${configVersion}`}
                       deviceId="pc-01"
                       portId="eth0"
                       allowDhcp
@@ -1731,7 +1823,7 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
               {/* Server Rack IPv4 Config Editor */}
               {inspectedDevice.id === 'server_rack' && (
                 <InterfaceConfigEditor
-                  key={`srv-01-${activeNetworkLevelId ?? 'sandbox'}`}
+                  key={`srv-01-${activeLabId ?? 'sandbox'}-${configVersion}`}
                   deviceId="srv-01"
                   portId="eth0"
                   allowDhcp={false}

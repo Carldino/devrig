@@ -129,17 +129,19 @@ describe('JSON Data Integrity & Zod Schema Validation', () => {
     ).toThrow(/unknown preset part/i);
   });
 
-  it('validates src/data/networkLevels.json cleanly with >= 5 troubleshooting tickets', () => {
+  it('validates src/data/networkLevels.json cleanly with all 8 ordered Floor 01 tickets', () => {
     const netLevels = parseNetworkLevelsCatalog(rawNetworkLevelsData);
-    expect(netLevels.length).toBeGreaterThanOrEqual(5);
+    expect(netLevels).toHaveLength(8);
+    expect(netLevels.map((lvl) => lvl.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 
     const ids = new Set(netLevels.map((lvl) => lvl.id));
     expect(ids.size).toBe(netLevels.length);
   });
 
-  it('rejects malformed network levels (unknown port, self-loop cable, or invalid target IP)', () => {
+  it('rejects malformed network levels (unknown port, invalid OSI layer, invalid target/DNS IP, or missing order)', () => {
     const badPort = NetworkLevelSchema.safeParse({
       id: 'bad-net-port',
+      order: 1,
       title: 'Invalid Port',
       difficulty: 'beginner',
       ticketFrom: 'Tester',
@@ -168,6 +170,7 @@ describe('JSON Data Integrity & Zod Schema Validation', () => {
 
     const badTargetIp = NetworkLevelSchema.safeParse({
       id: 'bad-net-ip',
+      order: 2,
       title: 'Invalid Target IP',
       difficulty: 'beginner',
       ticketFrom: 'Tester',
@@ -186,5 +189,49 @@ describe('JSON Data Integrity & Zod Schema Validation', () => {
       ],
     });
     expect(badTargetIp.success).toBe(false);
+
+    const badOsiLayer = NetworkLevelSchema.safeParse({
+      id: 'bad-osi',
+      order: 3,
+      title: 'Unsupported OSI Layer',
+      difficulty: 'advanced',
+      ticketFrom: 'Tester',
+      briefing: 'Tests OSI layer validation',
+      hint: 'Use 1, 2, 3, or 7',
+      osiLayerFocus: [4],
+      initialCables: [],
+      initialConfigs: {},
+      objectives: [
+        {
+          id: 'o1',
+          type: 'no_ip_conflict',
+          label: 'No conflict',
+        },
+      ],
+    });
+    expect(badOsiLayer.success).toBe(false);
+
+    const badDnsExpectedIp = NetworkLevelSchema.safeParse({
+      id: 'bad-dns-ip',
+      order: 4,
+      title: 'Bad DNS Expected IP',
+      difficulty: 'advanced',
+      ticketFrom: 'Tester',
+      briefing: 'Tests dns_resolves expectedIp validation',
+      hint: 'Fix IP',
+      osiLayerFocus: [7],
+      initialCables: [],
+      initialConfigs: {},
+      objectives: [
+        {
+          id: 'o1',
+          type: 'dns_resolves',
+          label: 'Resolve srv',
+          domain: 'srv.devrig.local',
+          expectedIp: 'not-an-ip',
+        },
+      ],
+    });
+    expect(badDnsExpectedIp.success).toBe(false);
   });
 });

@@ -9,12 +9,25 @@ import {
 } from '@/engine/network/ipv4';
 import type {
   CableLink,
+  DnsLookupResult,
   InterfaceConfig,
+  IpConflict,
   NetworkDevice,
   NetworkDeviceId,
   NetworkTopology,
   PingResult,
 } from '@/engine/network/types';
+
+export const LOCAL_LAB_DNS_IP = '192.168.1.50';
+
+export const EXTERNAL_DNS_RECORDS: Readonly<Record<string, string>> = {
+  'google.com': '142.250.190.78',
+  'dns.google': '8.8.8.8',
+  'cloudflare.com': '1.1.1.1',
+  'one.one.one.one': '1.1.1.1',
+  'devrig.dev': '203.0.113.42',
+  'github.com': '140.82.121.4',
+};
 
 function getPrimaryInterface(
   device: NetworkDevice,
@@ -573,6 +586,13 @@ export function simulatePing(
   }
 
   if (isPrivateOrLocalIp(targetIp)) {
+    const onLanPeer = l2Peers.find(({ device }) =>
+      Object.values(device.interfaces).some((iface) => iface.ip === targetIp),
+    );
+    const reason = onLanPeer
+      ? `Layer 3 Subnet Mask Mismatch: ${onLanPeer.device.code} (${targetIp}) is on the same switch, but ${sourceDevice.code}'s mask (${sourceMask} -> ${sourceNetwork}/${sourceCidr}) treats it as off-subnet and sent it to ${gatewayRouter.code}. Widen ${sourceDevice.code}'s subnet mask to 255.255.255.0 (/24).`
+      : `Layer 3 Destination Net Unreachable: ${gatewayRouter.code} (${sourceGateway}) has no route to private address ${targetIp}. Check that both source and target share the 192.168.1.0/24 subnet.`;
+
     return {
       success: false,
       sourceDevice: sourceDeviceId,
@@ -580,7 +600,7 @@ export function simulatePing(
       hops: pathToGateway,
       latencyMs: 0,
       ttl: 0,
-      reason: `Layer 3 Destination Net Unreachable: ${gatewayRouter.code} (${sourceGateway}) has no route to private address ${targetIp}. Check that both source and target share the 192.168.1.0/24 subnet.`,
+      reason,
       errorLayer: 3,
       warnings,
     };
@@ -612,5 +632,203 @@ export function simulatePing(
     reason: `External ICMP Echo Reply from ${targetIp} via NAT on ${gatewayRouter.code} (${sourceGateway}) -> ${wanDemarc.code} ISP Fiber Uplink.`,
     errorLayer: null,
     warnings,
+  };
+}
+
+/**
+ * Checks whether a device's primary IPv4 address collides with any other device
+ * on its Layer 2 broadcast domain (or any other lab LAN host).
+ */
+export function findIpConflicts(
+  topology: NetworkTopology,
+  deviceId: NetworkDeviceId,
+): IpConflict[] {
+  const sourceDevice = topology.devices[deviceId];
+  if (!sourceDevice) return [];
+  const primary = getPrimaryInterface(sourceDevice);
+  if (!primary || !isValidIp(primary.config.ip)) return [];
+
+  const sourceIp = primary.config.ip;
+  const conflicts: IpConflict[] = [];
+  const l2Peers = getBroadcastDomainPeers(topology, deviceId);
+
+  for (const { device: peer, path } of l2Peers) {
+    for (const iface of Object.values(peer.interfaces)) {
+      if (isValidIp(iface.ip) && iface.ip === sourceIp) {
+        conflicts.push({ conflictingDevice: peer, ip: sourceIp, path });
+        break;
+      }
+    }
+  }
+
+  return conflicts;
+}
+
+/**
+ * Simulates a Layer 7 DNS resolution query from a host's configured `dns` server.
+ * Verifies DNS server reachability via `simulatePing` and requires the local lab DNS
+ * (`192.168.1.50` / SRV-RACK-A) to resolve internal `.local` / `.lan` hostnames.
+ */
+export function simulateDnsLookup(
+  topology: NetworkTopology,
+  sourceDeviceId: NetworkDeviceId,
+  rawDomain: string,
+): DnsLookupResult {
+  const domain = rawDomain.trim().toLowerCase().replace(/\.$/, '');
+  const sourceDevice = topology.devices[sourceDeviceId];
+
+  if (!sourceDevice) {
+    return {
+      success: false,
+      sourceDevice: sourceDeviceId,
+      domain,
+      dnsServer: '',
+      resolvedIp: null,
+      authoritative: false,
+      reason: `Source device "${sourceDeviceId}" was not found in the lab topology.`,
+      errorLayer: 1,
+      underlyingErrorLayer: 1,
+    };
+  }
+
+  const primary = getPrimaryInterface(sourceDevice);
+  const dnsServer = primary?.config.dns?.trim() ?? '';
+
+  if (!isValidIp(dnsServer)) {
+    return {
+      success: false,
+      sourceDevice: sourceDeviceId,
+      domain,
+      dnsServer,
+      resolvedIp: null,
+      authoritative: false,
+      reason: `Layer 7 DNS Error: No valid nameserver is configured on ${sourceDevice.code}. Inspect 'cat /etc/resolv.conf' and set DNS Server to ${LOCAL_LAB_DNS_IP} (SRV-RACK-A).`,
+      errorLayer: 7,
+      underlyingErrorLayer: null,
+    };
+  }
+
+  // Verify DNS server IP is reachable across the live wired topology
+  const reachability = simulatePing(topology, sourceDeviceId, dnsServer);
+  if (!reachability.success) {
+    return {
+      success: false,
+      sourceDevice: sourceDeviceId,
+      domain,
+      dnsServer,
+      resolvedIp: null,
+      authoritative: false,
+      reason: `Layer 7 DNS Timeout: Configured nameserver ${dnsServer} is unreachable (${reachability.reason}). Run 'cat /etc/resolv.conf' to verify your DNS server IP (local lab DNS is ${LOCAL_LAB_DNS_IP}).`,
+      errorLayer: 7,
+      underlyingErrorLayer: reachability.errorLayer,
+    };
+  }
+
+  const srvIp =
+    topology.devices['srv-01']?.interfaces.eth0?.ip || LOCAL_LAB_DNS_IP;
+  const gwIp = topology.devices['rtr-01']?.interfaces.lan0?.ip || '192.168.1.1';
+  const pcIp = primary?.config.ip || '192.168.1.10';
+  const isLocalLabDns = dnsServer === LOCAL_LAB_DNS_IP && srvIp === LOCAL_LAB_DNS_IP;
+
+  const internalRecords: Record<string, string> = {
+    'srv.devrig.local': srvIp,
+    'srv-rack-a.local': srvIp,
+    'ns1.devrig.lan': srvIp,
+    'gateway.local': gwIp,
+    'router.devrig.local': gwIp,
+    'pc-01.local': pcIp,
+    'pc-01.devrig.local': pcIp,
+  };
+
+  const isInternalDomain =
+    domain.endsWith('.local') || domain.endsWith('.lan');
+
+  if (isInternalDomain) {
+    if (!isLocalLabDns) {
+      return {
+        success: false,
+        sourceDevice: sourceDeviceId,
+        domain,
+        dnsServer,
+        resolvedIp: null,
+        authoritative: false,
+        reason: `Layer 7 DNS Error (NXDOMAIN): Nameserver ${dnsServer} cannot resolve internal lab domain "${domain}". Inspect 'cat /etc/resolv.conf' and set DNS Server to local lab DNS ${LOCAL_LAB_DNS_IP} (SRV-RACK-A).`,
+        errorLayer: 7,
+        underlyingErrorLayer: null,
+      };
+    }
+
+    const internalIp = internalRecords[domain];
+    if (internalIp) {
+      return {
+        success: true,
+        sourceDevice: sourceDeviceId,
+        domain,
+        dnsServer,
+        resolvedIp: internalIp,
+        authoritative: true,
+        reason: `Resolved internal domain ${domain} -> ${internalIp} via local lab DNS ${dnsServer}.`,
+        errorLayer: null,
+        underlyingErrorLayer: null,
+      };
+    }
+
+    return {
+      success: false,
+      sourceDevice: sourceDeviceId,
+      domain,
+      dnsServer,
+      resolvedIp: null,
+      authoritative: true,
+      reason: `Layer 7 DNS Error (NXDOMAIN): Local DNS server ${dnsServer} has no A record for "${domain}".`,
+      errorLayer: 7,
+      underlyingErrorLayer: null,
+    };
+  }
+
+  // External domain resolution
+  const externalIp = EXTERNAL_DNS_RECORDS[domain];
+  if (externalIp) {
+    if (isLocalLabDns) {
+      // Local DNS forwards external domains upstream via WAN
+      const upstreamCheck = simulatePing(topology, 'srv-01', '8.8.8.8');
+      if (!upstreamCheck.success) {
+        return {
+          success: false,
+          sourceDevice: sourceDeviceId,
+          domain,
+          dnsServer,
+          resolvedIp: null,
+          authoritative: false,
+          reason: `Layer 7 DNS Forwarding Fault: Local DNS ${dnsServer} reached, but upstream WAN forwarding for "${domain}" failed (${upstreamCheck.reason}).`,
+          errorLayer: 7,
+          underlyingErrorLayer: upstreamCheck.errorLayer,
+        };
+      }
+    }
+
+    return {
+      success: true,
+      sourceDevice: sourceDeviceId,
+      domain,
+      dnsServer,
+      resolvedIp: externalIp,
+      authoritative: false,
+      reason: `Resolved ${domain} -> ${externalIp} via DNS ${dnsServer}.`,
+      errorLayer: null,
+      underlyingErrorLayer: null,
+    };
+  }
+
+  return {
+    success: false,
+    sourceDevice: sourceDeviceId,
+    domain,
+    dnsServer,
+    resolvedIp: null,
+    authoritative: false,
+    reason: `Layer 7 DNS Error (NXDOMAIN): Server ${dnsServer} could not find "${domain}".`,
+    errorLayer: 7,
+    underlyingErrorLayer: null,
   };
 }

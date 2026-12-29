@@ -1,5 +1,10 @@
 import { isValidIp } from '@/engine/network/ipv4';
-import { getActiveLinks, simulatePing } from '@/engine/network/simulator';
+import {
+  findIpConflicts,
+  getActiveLinks,
+  simulateDnsLookup,
+  simulatePing,
+} from '@/engine/network/simulator';
 import type { CableLink, NetworkTopology } from '@/engine/network/types';
 import type {
   NetworkLevel,
@@ -62,7 +67,7 @@ function evaluateObjective(
         id: objective.id,
         label: objective.label,
         passed: false,
-        detail: `Required Cat6A link not patched yet`,
+        detail: 'Required Cat6A link not patched yet',
       };
     }
 
@@ -79,36 +84,31 @@ function evaluateObjective(
       };
     }
 
-    case 'valid_dns': {
+    case 'no_ip_conflict': {
       const deviceId = objective.deviceId ?? 'pc-01';
-      const portId = objective.portId ?? 'eth0';
-      const iface = topology.devices[deviceId]?.interfaces[portId];
-      const dnsIp = iface?.dns?.trim() ?? '';
+      const device = topology.devices[deviceId];
+      const iface = device?.interfaces.eth0 ?? device?.interfaces.lan0;
+      const ip = iface?.ip?.trim() ?? '';
 
-      if (!isValidIp(dnsIp)) {
+      if (!isValidIp(ip)) {
         return {
           id: objective.id,
           label: objective.label,
           passed: false,
-          detail: `No valid IPv4 DNS nameserver configured on ${deviceId} (${portId})`,
+          detail: `${device?.code ?? deviceId} does not have a valid IPv4 address configured`,
         };
       }
 
-      if (objective.requireReachable !== false) {
-        const reach = simulatePing(topology, deviceId, dnsIp);
-        if (!reach.success) {
-          return {
-            id: objective.id,
-            label: objective.label,
-            passed: false,
-            detail: `DNS ${dnsIp} is unreachable (OSI Layer ${reach.errorLayer ?? '?'})`,
-          };
-        }
+      const conflicts = findIpConflicts(topology, deviceId);
+      if (conflicts.length > 0) {
+        const peerNames = conflicts
+          .map((c) => `${c.conflictingDevice.code} (${c.ip})`)
+          .join(', ');
         return {
           id: objective.id,
           label: objective.label,
-          passed: true,
-          detail: `DNS ${dnsIp} reachable (${reach.latencyMs}ms)`,
+          passed: false,
+          detail: `Duplicate IP conflict with ${peerNames}`,
         };
       }
 
@@ -116,7 +116,37 @@ function evaluateObjective(
         id: objective.id,
         label: objective.label,
         passed: true,
-        detail: `DNS configured (${dnsIp})`,
+        detail: `${device?.code ?? deviceId} holds unique IPv4 ${ip} on LAN`,
+      };
+    }
+
+    case 'dns_resolves': {
+      const source = objective.sourceDevice ?? 'pc-01';
+      const res = simulateDnsLookup(topology, source, objective.domain);
+
+      if (!res.success) {
+        return {
+          id: objective.id,
+          label: objective.label,
+          passed: false,
+          detail: res.reason,
+        };
+      }
+
+      if (objective.expectedIp && res.resolvedIp !== objective.expectedIp) {
+        return {
+          id: objective.id,
+          label: objective.label,
+          passed: false,
+          detail: `Resolved ${res.domain} to ${res.resolvedIp}, expected ${objective.expectedIp}`,
+        };
+      }
+
+      return {
+        id: objective.id,
+        label: objective.label,
+        passed: true,
+        detail: `${res.domain} -> ${res.resolvedIp} via DNS ${res.dnsServer}`,
       };
     }
   }

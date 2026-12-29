@@ -7,7 +7,11 @@ import {
   isValidSubnetMask,
   sameSubnet,
 } from '@/engine/network/ipv4';
-import { simulatePing } from '@/engine/network/simulator';
+import {
+  findIpConflicts,
+  simulateDnsLookup,
+  simulatePing,
+} from '@/engine/network/simulator';
 import type {
   CableLink,
   NetworkDevice,
@@ -325,5 +329,69 @@ describe('Network Packet & ICMP Ping Simulator (simulator.ts)', () => {
     expect(gwRes.success).toBe(false);
     expect(gwRes.errorLayer).toBe(1);
     expect(gwRes.hops).toEqual(['pc-01', 'sw-01']);
+  });
+
+  it('catches narrow /28 subnet mask cutting off SRV-RACK-A (.50) on the same switch while allowing gateway/WAN', () => {
+    const topology = createFullTopology();
+    topology.devices['pc-01'].interfaces.eth0.subnetMask = '255.255.255.240';
+
+    const srvRes = simulatePing(topology, 'pc-01', '192.168.1.50');
+    expect(srvRes.success).toBe(false);
+    expect(srvRes.errorLayer).toBe(3);
+    expect(srvRes.reason).toMatch(/Subnet Mask Mismatch/i);
+
+    const wanRes = simulatePing(topology, 'pc-01', '8.8.8.8');
+    expect(wanRes.success).toBe(true);
+  });
+
+  it('detects IP conflicts via findIpConflicts and clears once resolved', () => {
+    const topology = createFullTopology();
+    expect(findIpConflicts(topology, 'pc-01')).toHaveLength(0);
+
+    topology.devices['pc-01'].interfaces.eth0.ip = '192.168.1.50';
+    const conflicts = findIpConflicts(topology, 'pc-01');
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].conflictingDevice.id).toBe('srv-01');
+  });
+
+  it('verifies DNS server reachability and requires local lab DNS 192.168.1.50 for .local domains', () => {
+    const topology = createFullTopology();
+
+    // Local lab DNS 192.168.1.50 resolves internal .local domains
+    const srvLookup = simulateDnsLookup(topology, 'pc-01', 'srv.devrig.local');
+    expect(srvLookup.success).toBe(true);
+    expect(srvLookup.resolvedIp).toBe('192.168.1.50');
+    expect(srvLookup.authoritative).toBe(true);
+
+    const gwLookup = simulateDnsLookup(topology, 'pc-01', 'gateway.local');
+    expect(gwLookup.success).toBe(true);
+    expect(gwLookup.resolvedIp).toBe('192.168.1.1');
+
+    // Public DNS 8.8.8.8 can resolve google.com, NOT internal .local lab domains
+    topology.devices['pc-01'].interfaces.eth0.dns = '8.8.8.8';
+    const extWithPublic = simulateDnsLookup(topology, 'pc-01', 'google.com');
+    expect(extWithPublic.success).toBe(true);
+    expect(extWithPublic.resolvedIp).toBe('142.250.190.78');
+
+    const localWithPublic = simulateDnsLookup(
+      topology,
+      'pc-01',
+      'srv.devrig.local',
+    );
+    expect(localWithPublic.success).toBe(false);
+    expect(localWithPublic.errorLayer).toBe(7);
+    expect(localWithPublic.reason).toMatch(/192\.168\.1\.50/);
+
+    // Unreachable DNS 192.168.99.99 fails with Layer 7 error
+    topology.devices['pc-01'].interfaces.eth0.dns = '192.168.99.99';
+    const unreachableDns = simulateDnsLookup(
+      topology,
+      'pc-01',
+      'srv.devrig.local',
+    );
+    expect(unreachableDns.success).toBe(false);
+    expect(unreachableDns.errorLayer).toBe(7);
+    expect(unreachableDns.underlyingErrorLayer).toBe(3);
+    expect(unreachableDns.reason).toMatch(/resolv\.conf/i);
   });
 });

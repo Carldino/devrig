@@ -21,6 +21,7 @@ export const OsiLayerSchema = z.union([
   z.literal(1),
   z.literal(2),
   z.literal(3),
+  z.literal(7),
 ]);
 
 const VALID_PORTS_BY_DEVICE: Record<NetworkDeviceId, readonly string[]> = {
@@ -170,26 +171,40 @@ const PingSuccessObjectiveSchema = z
   })
   .strict();
 
-const ValidDnsObjectiveSchema = z
+const NoIpConflictObjectiveSchema = z
   .object({
     id: z.string().min(1),
-    type: z.literal('valid_dns'),
+    type: z.literal('no_ip_conflict'),
     label: z.string().min(1),
     deviceId: NetworkDeviceIdSchema.optional(),
-    portId: z.string().min(1).optional(),
-    requireReachable: z.boolean().optional(),
+  })
+  .strict();
+
+const DnsResolvesObjectiveSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal('dns_resolves'),
+    label: z.string().min(1),
+    sourceDevice: NetworkDeviceIdSchema.optional(),
+    domain: z.string().min(1),
+    expectedIp: z
+      .string()
+      .refine((ip) => isValidIp(ip), 'expectedIp must be a valid IPv4 address')
+      .optional(),
   })
   .strict();
 
 export const NetworkObjectiveSchema = z.discriminatedUnion('type', [
   CableLinkedObjectiveSchema,
   PingSuccessObjectiveSchema,
-  ValidDnsObjectiveSchema,
+  NoIpConflictObjectiveSchema,
+  DnsResolvesObjectiveSchema,
 ]);
 
 export const NetworkLevelSchema = z
   .object({
     id: z.string().min(1),
+    order: z.number().int().positive(),
     title: z.string().min(1),
     difficulty: NetworkLevelDifficultySchema,
     ticketFrom: z.string().min(1),
@@ -243,6 +258,7 @@ export const NetworkLevelsCatalogSchema = z
   .min(1)
   .superRefine((levels, ctx) => {
     const seenIds = new Set<string>();
+    const seenOrders = new Set<number>();
     levels.forEach((level, idx) => {
       if (seenIds.has(level.id)) {
         ctx.addIssue({
@@ -252,12 +268,22 @@ export const NetworkLevelsCatalogSchema = z
         });
       }
       seenIds.add(level.id);
+
+      if (seenOrders.has(level.order)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [idx, 'order'],
+          message: `Duplicate network level order "${level.order}"`,
+        });
+      }
+      seenOrders.add(level.order);
     });
   });
 
 export type NetworkLevelDifficulty = z.infer<
   typeof NetworkLevelDifficultySchema
 >;
+export type OsiLayerFocus = z.infer<typeof OsiLayerSchema>;
 export type InitialCableSpec = z.infer<typeof InitialCableSpecSchema>;
 export type InitialInterfaceOverride = z.infer<
   typeof InitialInterfaceOverrideSchema
@@ -267,9 +293,11 @@ export type NetworkObjective = z.infer<typeof NetworkObjectiveSchema>;
 export type NetworkLevel = z.infer<typeof NetworkLevelSchema>;
 
 export function parseNetworkLevelsCatalog(data: unknown): NetworkLevel[] {
-  return NetworkLevelsCatalogSchema.parse(data);
+  return NetworkLevelsCatalogSchema.parse(data).sort(
+    (a, b) => a.order - b.order,
+  );
 }
 
-/** Validated Network Lab tickets parsed from src/data/networkLevels.json at load time. */
+/** Validated Floor 01 Network Lab tickets parsed from src/data/networkLevels.json at load time. */
 export const VALIDATED_NETWORK_LEVELS: NetworkLevel[] =
   parseNetworkLevelsCatalog(rawNetworkLevelsData);

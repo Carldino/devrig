@@ -20,7 +20,9 @@ export const metadata: Metadata = {
     'Select real-world PC hardware within budget, assemble an interactive 2D rig on the workbench, and pass BIOS POST.',
 };
 
-export default function RootLayout({ children }: LayoutProps<'/'>) {
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html
       lang="en"

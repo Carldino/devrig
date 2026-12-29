@@ -204,7 +204,37 @@ describe('Unified Pure CLI Engine (terminalCommands.ts)', () => {
       .lines.map((l) => l.text)
       .join('\n');
     expect(failLookup).toMatch(/connection timed out/i);
-    expect(failLookup).toContain('[OSI LAYER 1]');
+    expect(failLookup).toContain('[OSI LAYER 7 / DNS ERROR]');
+    expect(failLookup).toContain('OSI LAYER 1');
+    expect(failLookup).toContain('/etc/resolv.conf');
+
+    // Misconfigured unreachable DNS (192.168.99.99) -> Layer 7 DNS error + resolv.conf hint
+    const badDnsTopology = createWiredTopology();
+    badDnsTopology.devices['pc-01'].interfaces.eth0.dns = '192.168.99.99';
+    const badDnsOut = executeTerminalCommand(
+      'nslookup srv.devrig.local',
+      emptyBuild,
+      { topology: badDnsTopology },
+    )
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(badDnsOut).toContain('[OSI LAYER 7 / DNS ERROR]');
+    expect(badDnsOut).toContain('192.168.99.99');
+    expect(badDnsOut).toContain('cat /etc/resolv.conf');
+
+    // Public DNS 8.8.8.8 cannot resolve internal .local lab domain
+    const publicDnsTopology = createWiredTopology();
+    publicDnsTopology.devices['pc-01'].interfaces.eth0.dns = '8.8.8.8';
+    const publicLocalOut = executeTerminalCommand(
+      'nslookup srv.devrig.local',
+      emptyBuild,
+      { topology: publicDnsTopology },
+    )
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(publicLocalOut).toContain('NXDOMAIN');
+    expect(publicLocalOut).toContain('[OSI LAYER 7 / DNS ERROR]');
+    expect(publicLocalOut).toContain('192.168.1.50');
   });
 
   it('supports ANSI formatting and Tab autocomplete for networking and basic Linux commands', () => {
