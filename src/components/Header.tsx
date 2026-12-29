@@ -7,7 +7,7 @@ import { useGameStore } from '@/store/useGameStore';
 
 const TOTAL_MISSIONS = VALIDATED_LEVELS.length;
 
-export type ActiveTab = 'missions' | 'shop' | 'workbench';
+export type ActiveTab = 'missions' | 'shop' | 'workbench' | 'network_lab';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -109,6 +109,21 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
             <span>Workbench</span>
             <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
               {installedCount}/8
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTabChange('network_lab')}
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all sm:flex-initial ${
+              activeTab === 'network_lab'
+                ? 'bg-slate-800 text-slate-100 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <span>Network Lab</span>
+            <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+              2D
             </span>
           </button>
         </nav>
