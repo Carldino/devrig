@@ -1,4 +1,5 @@
 import * as Phaser from 'phaser';
+import type { NetworkDeviceId } from '@/engine/network/types';
 import {
   engineerTextureKey,
   ensureLabTexturesAndAnims,
@@ -13,11 +14,29 @@ import {
 } from '@/game/types';
 import { validateBuild } from '@/lib/compatibility';
 import { useGameStore } from '@/store/useGameStore';
+import {
+  useNetworkStore,
+  type PacketTraceEvent,
+} from '@/store/useNetworkStore';
 
 export const LAB_WORLD_WIDTH = 960;
 export const LAB_WORLD_HEIGHT = 640;
 
 const PLAYER_SPEED = 205;
+const CABLE_BUS_Y = 290;
+
+interface Point2D {
+  x: number;
+  y: number;
+}
+
+const DEVICE_PORT_ANCHORS: Record<NetworkDeviceId, Point2D> = {
+  'srv-01': { x: 187, y: 198 },
+  'wj-01': { x: 426, y: 92 },
+  'sw-01': { x: 648, y: 198 },
+  'rtr-01': { x: 816, y: 198 },
+  'pc-01': { x: 226, y: 458 },
+};
 
 interface InteractiveStation {
   info: LabDeviceInfo;
@@ -39,10 +58,54 @@ interface WasdKeys {
   SPACE: Phaser.Input.Keyboard.Key;
 }
 
+interface ActivePacketPulse {
+  waypoints: Point2D[];
+  segmentIndex: number;
+  segmentProgress: number;
+  color: number;
+  speedPxPerSec: number;
+}
+
+function computeCableWaypoints(
+  fromDevice: NetworkDeviceId,
+  toDevice: NetworkDeviceId,
+  laneOffset: number,
+): Point2D[] {
+  const a = DEVICE_PORT_ANCHORS[fromDevice];
+  const b = DEVICE_PORT_ANCHORS[toDevice];
+
+  // Direct short upper link between SW-01 and RTR-01
+  if (
+    (fromDevice === 'sw-01' && toDevice === 'rtr-01') ||
+    (fromDevice === 'rtr-01' && toDevice === 'sw-01')
+  ) {
+    const midY = 232 + laneOffset;
+    return [a, { x: a.x, y: midY }, { x: b.x, y: midY }, b];
+  }
+
+  // Direct upper trunk between RTR-01 and WJ-01 along top tray
+  if (
+    (fromDevice === 'rtr-01' && toDevice === 'wj-01') ||
+    (fromDevice === 'wj-01' && toDevice === 'rtr-01')
+  ) {
+    const busY = CABLE_BUS_Y - 6 + laneOffset;
+    return [a, { x: a.x, y: busY }, { x: b.x, y: busY }, b];
+  }
+
+  // Orthogonal routing along central floor cable channel
+  const busY = CABLE_BUS_Y + laneOffset;
+  return [a, { x: a.x, y: busY }, { x: b.x, y: busY }, b];
+}
+
 export class LabScene extends Phaser.Scene {
   private callbacks: LabBridgeCallbacks;
   private player!: Phaser.Physics.Arcade.Sprite;
   private workstationSprite!: Phaser.GameObjects.Image;
+  private cableLayer!: Phaser.GameObjects.Graphics;
+  private tetherLayer!: Phaser.GameObjects.Graphics;
+  private switchLedLayer!: Phaser.GameObjects.Graphics;
+  private packetLayer!: Phaser.GameObjects.Graphics;
+  private carryBadge!: Phaser.GameObjects.Container;
   private cursors?: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd?: WasdKeys;
   private stations: InteractiveStation[] = [];
@@ -51,7 +114,10 @@ export class LabScene extends Phaser.Scene {
   private interactionLocked = false;
   private isDestroyed = false;
   private lastRigReadyState = false;
-  private unsubscribeStore?: () => void;
+  private lastTraceIdRendered = 0;
+  private activePulses: ActivePacketPulse[] = [];
+  private unsubscribeGameStore?: () => void;
+  private unsubscribeNetworkStore?: () => void;
 
   constructor(callbacks: LabBridgeCallbacks) {
     super({ key: 'LabScene' });
@@ -98,18 +164,34 @@ export class LabScene extends Phaser.Scene {
     this.isDestroyed = false;
     this.stations = [];
     this.activeNearbyId = null;
+    this.activePulses = [];
 
     ensureLabTexturesAndAnims(this);
 
-    this.physics.world.setBounds(44, 68, LAB_WORLD_WIDTH - 88, LAB_WORLD_HEIGHT - 108);
+    this.physics.world.setBounds(
+      44,
+      68,
+      LAB_WORLD_WIDTH - 88,
+      LAB_WORLD_HEIGHT - 108,
+    );
 
     this.drawRoomArchitecture();
+
+    // Dynamic floor cable & telemetry graphics layers
+    this.cableLayer = this.add.graphics().setDepth(6);
+    this.tetherLayer = this.add.graphics().setDepth(26);
+    this.switchLedLayer = this.add.graphics().setDepth(22);
+    this.packetLayer = this.add.graphics().setDepth(35);
 
     const obstacles = this.physics.add.staticGroup();
     this.buildLabStationsAndColliders(obstacles);
 
     // Spawn walkable engineer character in the center aisle
-    this.player = this.physics.add.sprite(480, 395, engineerTextureKey('down', 0));
+    this.player = this.physics.add.sprite(
+      480,
+      388,
+      engineerTextureKey('down', 0),
+    );
     this.player.setCollideWorldBounds(true);
     this.player.setDepth(30);
 
@@ -118,6 +200,9 @@ export class LabScene extends Phaser.Scene {
     body.setOffset(13, 25);
 
     this.physics.add.collider(this.player, obstacles);
+
+    // Subtle floating Cat6A cable carry indicator beside the engineer
+    this.carryBadge = this.createCarryBadge();
 
     // Keyboard input setup (avoid global browser key hijacking outside canvas life)
     if (this.input.keyboard) {
@@ -135,10 +220,17 @@ export class LabScene extends Phaser.Scene {
       };
     }
 
-    // Subscribe directly to Zustand store so the Workstation desk sprite reflects live rig state
+    // Subscribe directly to Zustand stores (zero per-frame React re-renders)
     this.syncWorkstationTexture();
-    this.unsubscribeStore = useGameStore.subscribe(() => {
+    this.unsubscribeGameStore = useGameStore.subscribe(() => {
       this.syncWorkstationTexture();
+    });
+
+    this.lastTraceIdRendered =
+      useNetworkStore.getState().lastPacketTrace?.id ?? 0;
+    this.syncNetworkVisuals();
+    this.unsubscribeNetworkStore = useNetworkStore.subscribe(() => {
+      this.syncNetworkVisuals();
     });
 
     // Apply any lock state requested before create() finished running
@@ -154,8 +246,12 @@ export class LabScene extends Phaser.Scene {
     });
   }
 
-  public update(time: number): void {
+  public update(time: number, delta: number): void {
     if (this.isDestroyed || !this.player?.active || !this.player.body) return;
+
+    // Always animate packet pulses & cable tether even while modal is open
+    this.updatePacketPulses(delta);
+    this.updateCarryBadgeAndTether(time);
 
     if (this.interactionLocked) {
       this.player.setVelocity(0, 0);
@@ -183,9 +279,13 @@ export class LabScene extends Phaser.Scene {
   private cleanupScene(isDestroying: boolean): void {
     this.isDestroyed = true;
 
-    if (this.unsubscribeStore) {
-      this.unsubscribeStore();
-      this.unsubscribeStore = undefined;
+    if (this.unsubscribeGameStore) {
+      this.unsubscribeGameStore();
+      this.unsubscribeGameStore = undefined;
+    }
+    if (this.unsubscribeNetworkStore) {
+      this.unsubscribeNetworkStore();
+      this.unsubscribeNetworkStore = undefined;
     }
 
     // Only clear key captures during SHUTDOWN while KeyboardPlugin.manager is still alive.
@@ -198,7 +298,33 @@ export class LabScene extends Phaser.Scene {
     this.cursors = undefined;
     this.wasd = undefined;
     this.stations = [];
+    this.activePulses = [];
     this.activeNearbyId = null;
+  }
+
+  private createCarryBadge(): Phaser.GameObjects.Container {
+    const bg = this.add.graphics();
+    bg.fillStyle(0x06151a, 0.92);
+    bg.fillRoundedRect(-24, -10, 48, 20, 6);
+    bg.lineStyle(1.4, 0x38bdf8, 0.9);
+    bg.strokeRoundedRect(-24, -10, 48, 20, 6);
+    bg.fillStyle(0x34d399, 1);
+    bg.fillCircle(-15, 0, 3);
+
+    const text = this.add
+      .text(4, 0, 'CAT6A', {
+        fontFamily: 'JetBrains Mono, monospace',
+        fontSize: '9px',
+        fontStyle: 'bold',
+        color: '#a7f3d0',
+      })
+      .setOrigin(0.5, 0.5);
+
+    const container = this.add
+      .container(480, 355, [bg, text])
+      .setDepth(42)
+      .setVisible(false);
+    return container;
   }
 
   private isWorkstationRigPresent(): boolean {
@@ -230,6 +356,209 @@ export class LabScene extends Phaser.Scene {
     }
   }
 
+  private syncNetworkVisuals(): void {
+    if (this.isDestroyed || !this.sys || !this.cableLayer?.scene) {
+      return;
+    }
+
+    const { links, pendingPatch, lastPacketTrace } = useNetworkStore.getState();
+
+    // 1. Redraw floor cables between patched devices
+    this.cableLayer.clear();
+    links.forEach((link, idx) => {
+      const laneOffset = ((idx % 3) - 1) * 4;
+      const waypoints = computeCableWaypoints(
+        link.fromDevice,
+        link.toDevice,
+        laneOffset,
+      );
+      const isWan =
+        link.fromDevice === 'wj-01' ||
+        link.toDevice === 'wj-01' ||
+        link.fromPort === 'wan0' ||
+        link.toPort === 'wan0';
+      const strokeColor =
+        link.status !== 'up' ? 0xf59e0b : isWan ? 0x38bdf8 : 0x10b981;
+
+      // Subtle outer glow
+      this.cableLayer.lineStyle(6, strokeColor, 0.22);
+      this.strokePolyline(this.cableLayer, waypoints);
+
+      // Crisp Cat6A jacket
+      this.cableLayer.lineStyle(2.6, strokeColor, 0.95);
+      this.strokePolyline(this.cableLayer, waypoints);
+
+      // RJ45 jack terminator dots at both endpoints
+      const start = waypoints[0];
+      const end = waypoints[waypoints.length - 1];
+      this.cableLayer.fillStyle(strokeColor, 1);
+      this.cableLayer.fillCircle(start.x, start.y, 4);
+      this.cableLayer.fillCircle(end.x, end.y, 4);
+    });
+
+    // 2. Redraw live 8-port LEDs on Core Switch SW-01 (centered at x: 648, y: 168)
+    this.switchLedLayer.clear();
+    const switchOriginX = 648 - 63; // matches 126px texture left edge
+    const switchOriginY = 168 - 32.5; // matches 65px texture top edge
+    for (let portIdx = 0; portIdx < 8; portIdx++) {
+      const portId = `lan${portIdx + 1}`;
+      const isConnected = links.some(
+        (l) =>
+          l.status === 'up' &&
+          ((l.fromDevice === 'sw-01' && l.fromPort === portId) ||
+            (l.toDevice === 'sw-01' && l.toPort === portId)),
+      );
+      const isPending =
+        pendingPatch?.deviceId === 'sw-01' && pendingPatch.portId === portId;
+
+      const ledX = switchOriginX + 16 + portIdx * 11 + 4;
+      const ledY = switchOriginY + 31.5;
+
+      if (isConnected) {
+        this.switchLedLayer.fillStyle(0x34d399, 0.35);
+        this.switchLedLayer.fillCircle(ledX, ledY, 4);
+        this.switchLedLayer.fillStyle(0x34d399, 1);
+        this.switchLedLayer.fillCircle(ledX, ledY, 2);
+      } else if (isPending) {
+        this.switchLedLayer.fillStyle(0xf59e0b, 1);
+        this.switchLedLayer.fillCircle(ledX, ledY, 2.2);
+      } else {
+        this.switchLedLayer.fillStyle(0x334155, 0.85);
+        this.switchLedLayer.fillCircle(ledX, ledY, 1.5);
+      }
+    }
+
+    // 3. Trigger animated packet pulse when a new ping trace arrives
+    if (lastPacketTrace && lastPacketTrace.id !== this.lastTraceIdRendered) {
+      this.lastTraceIdRendered = lastPacketTrace.id;
+      this.spawnPacketPulse(lastPacketTrace);
+    }
+  }
+
+  private strokePolyline(
+    graphics: Phaser.GameObjects.Graphics,
+    points: Point2D[],
+  ): void {
+    if (points.length < 2) return;
+    graphics.beginPath();
+    graphics.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+      graphics.lineTo(points[i].x, points[i].y);
+    }
+    graphics.strokePath();
+  }
+
+  private spawnPacketPulse(trace: PacketTraceEvent): void {
+    if (trace.hops.length < 2) return;
+
+    const fullPath: Point2D[] = [];
+    for (let i = 0; i < trace.hops.length - 1; i++) {
+      const seg = computeCableWaypoints(trace.hops[i], trace.hops[i + 1], 0);
+      if (i === 0) {
+        fullPath.push(...seg);
+      } else {
+        fullPath.push(...seg.slice(1));
+      }
+    }
+
+    // On success, send ICMP Echo Request out and Echo Reply back!
+    const waypoints = trace.success
+      ? [...fullPath, ...[...fullPath].reverse().slice(1)]
+      : fullPath;
+
+    this.activePulses.push({
+      waypoints,
+      segmentIndex: 0,
+      segmentProgress: 0,
+      color: trace.success ? 0x34d399 : 0xf43f5e,
+      speedPxPerSec: 390,
+    });
+  }
+
+  private updatePacketPulses(deltaMs: number): void {
+    if (!this.packetLayer?.scene) return;
+    this.packetLayer.clear();
+    if (this.activePulses.length === 0) return;
+
+    const dtSec = Math.min(deltaMs, 64) / 1000;
+    const remaining: ActivePacketPulse[] = [];
+
+    for (const pulse of this.activePulses) {
+      const p0 = pulse.waypoints[pulse.segmentIndex];
+      const p1 = pulse.waypoints[pulse.segmentIndex + 1];
+      if (!p0 || !p1) continue;
+
+      const segLen = Math.max(1, Phaser.Math.Distance.Between(p0.x, p0.y, p1.x, p1.y));
+      pulse.segmentProgress += (pulse.speedPxPerSec * dtSec) / segLen;
+
+      while (
+        pulse.segmentProgress >= 1 &&
+        pulse.segmentIndex < pulse.waypoints.length - 2
+      ) {
+        pulse.segmentProgress -= 1;
+        pulse.segmentIndex += 1;
+      }
+
+      if (pulse.segmentProgress >= 1) {
+        continue;
+      }
+
+      const cur0 = pulse.waypoints[pulse.segmentIndex];
+      const cur1 = pulse.waypoints[pulse.segmentIndex + 1];
+      const px = Phaser.Math.Linear(cur0.x, cur1.x, pulse.segmentProgress);
+      const py = Phaser.Math.Linear(cur0.y, cur1.y, pulse.segmentProgress);
+
+      this.packetLayer.fillStyle(pulse.color, 0.28);
+      this.packetLayer.fillCircle(px, py, 10);
+      this.packetLayer.fillStyle(pulse.color, 0.95);
+      this.packetLayer.fillCircle(px, py, 4.5);
+      this.packetLayer.fillStyle(0xffffff, 0.95);
+      this.packetLayer.fillCircle(px, py, 2);
+
+      remaining.push(pulse);
+    }
+
+    this.activePulses = remaining;
+  }
+
+  private updateCarryBadgeAndTether(time: number): void {
+    if (!this.carryBadge?.scene || !this.tetherLayer?.scene) return;
+    const { carryingCable, pendingPatch } = useNetworkStore.getState();
+
+    this.tetherLayer.clear();
+    if (!carryingCable && !pendingPatch) {
+      this.carryBadge.setVisible(false);
+      return;
+    }
+
+    const bob = Math.sin(time * 0.008) * 2.2;
+    this.carryBadge.setVisible(true);
+    this.carryBadge.setPosition(this.player.x + 28, this.player.y - 24 + bob);
+
+    // Draw live trailing Cat6A tether if one end is already seated in a port
+    if (pendingPatch) {
+      const anchor = DEVICE_PORT_ANCHORS[pendingPatch.deviceId];
+      if (anchor) {
+        this.tetherLayer.lineStyle(4, 0x38bdf8, 0.22);
+        this.tetherLayer.lineBetween(
+          anchor.x,
+          anchor.y,
+          this.player.x,
+          this.player.y,
+        );
+        this.tetherLayer.lineStyle(2, 0x38bdf8, 0.9);
+        this.tetherLayer.lineBetween(
+          anchor.x,
+          anchor.y,
+          this.player.x,
+          this.player.y,
+        );
+        this.tetherLayer.fillStyle(0x38bdf8, 1);
+        this.tetherLayer.fillCircle(anchor.x, anchor.y, 4);
+      }
+    }
+  }
+
   private drawRoomArchitecture(): void {
     // Raised server-room floor grid
     this.add
@@ -248,14 +577,14 @@ export class LabScene extends Phaser.Scene {
     // Server Cold-Aisle zone frame (Top-Left)
     zoneGraphics.lineStyle(1.5, 0x10b981, 0.22);
     zoneGraphics.fillStyle(0x10b981, 0.03);
-    zoneGraphics.fillRoundedRect(64, 88, 250, 165, 10);
-    zoneGraphics.strokeRoundedRect(64, 88, 250, 165, 10);
+    zoneGraphics.fillRoundedRect(64, 84, 250, 174, 10);
+    zoneGraphics.strokeRoundedRect(64, 84, 250, 174, 10);
 
     // Telecom & Core Switching Zone (Top-Right)
     zoneGraphics.lineStyle(1.5, 0x38bdf8, 0.22);
     zoneGraphics.fillStyle(0x38bdf8, 0.03);
-    zoneGraphics.fillRoundedRect(540, 88, 356, 175, 10);
-    zoneGraphics.strokeRoundedRect(540, 88, 356, 175, 10);
+    zoneGraphics.fillRoundedRect(540, 84, 356, 174, 10);
+    zoneGraphics.strokeRoundedRect(540, 84, 356, 174, 10);
 
     // Engineer Desk Bay (Bottom-Left)
     zoneGraphics.lineStyle(1.5, 0x64748b, 0.22);
@@ -265,21 +594,29 @@ export class LabScene extends Phaser.Scene {
 
     // Floor cable channel runs linking Workstation -> Wall Jack -> Core Switch -> Router -> Racks
     this.add
-      .tileSprite(480, 290, 620, 22, TEXTURE_KEYS.CABLE_TRAY_H)
+      .tileSprite(500, CABLE_BUS_Y, 648, 22, TEXTURE_KEYS.CABLE_TRAY_H)
       .setDepth(2);
     this.add
       .tileSprite(226, 376, 22, 154, TEXTURE_KEYS.CABLE_TRAY_V)
       .setDepth(2);
     this.add
-      .tileSprite(648, 232, 22, 96, TEXTURE_KEYS.CABLE_TRAY_V)
+      .tileSprite(187, 242, 22, 86, TEXTURE_KEYS.CABLE_TRAY_V)
+      .setDepth(2);
+    this.add
+      .tileSprite(648, 242, 22, 86, TEXTURE_KEYS.CABLE_TRAY_V)
+      .setDepth(2);
+    this.add
+      .tileSprite(816, 242, 22, 86, TEXTURE_KEYS.CABLE_TRAY_V)
       .setDepth(2);
     this.add
       .tileSprite(426, 186, 22, 190, TEXTURE_KEYS.CABLE_TRAY_V)
       .setDepth(2);
 
-    this.add.image(226, 290, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
-    this.add.image(426, 290, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
-    this.add.image(648, 290, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
+    this.add.image(187, CABLE_BUS_Y, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
+    this.add.image(226, CABLE_BUS_Y, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
+    this.add.image(426, CABLE_BUS_Y, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
+    this.add.image(648, CABLE_BUS_Y, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
+    this.add.image(816, CABLE_BUS_Y, TEXTURE_KEYS.CABLE_TRAY_CORNER).setDepth(3);
 
     // Outer structural room walls & matte glass studio partitions
     const wallGraphics = this.add.graphics().setDepth(4);
@@ -289,7 +626,6 @@ export class LabScene extends Phaser.Scene {
     wallGraphics.fillRect(0, 0, LAB_WORLD_WIDTH, 68);
     wallGraphics.fillStyle(0x182233, 1);
     wallGraphics.fillRect(24, 18, LAB_WORLD_WIDTH - 48, 46);
-    // Brushed baseboard & emerald/cyan architectural light strip
     wallGraphics.fillStyle(0x28364d, 1);
     wallGraphics.fillRect(24, 62, LAB_WORLD_WIDTH - 48, 6);
     wallGraphics.fillStyle(0x10b981, 0.45);
@@ -312,17 +648,22 @@ export class LabScene extends Phaser.Scene {
     wallGraphics.fillRect(0, LAB_WORLD_HEIGHT - 36, LAB_WORLD_WIDTH, 36);
 
     wallGraphics.lineStyle(2, 0x29384f, 1);
-    wallGraphics.strokeRect(40, 68, LAB_WORLD_WIDTH - 80, LAB_WORLD_HEIGHT - 104);
+    wallGraphics.strokeRect(
+      40,
+      68,
+      LAB_WORLD_WIDTH - 80,
+      LAB_WORLD_HEIGHT - 104,
+    );
 
-    // Subtle floor stencil typography (modern sans/mono)
+    // Crisp floor stencil labels positioned cleanly away from device pills
     const stencilStyle: Phaser.Types.GameObjects.Text.TextStyle = {
       fontFamily: 'JetBrains Mono, monospace',
       fontSize: '10px',
       color: '#475569',
     };
-    this.add.text(76, 96, 'ZONE A // SERVER RACKS', stencilStyle).setDepth(2);
+    this.add.text(76, 92, 'ZONE A // SERVER RACKS', stencilStyle).setDepth(2);
     this.add
-      .text(554, 96, 'ZONE B // CORE SWITCHING & WAN', stencilStyle)
+      .text(554, 92, 'ZONE B // CORE SWITCHING & WAN', stencilStyle)
       .setDepth(2);
     this.add
       .text(106, 560, 'ZONE C // ENGINEER WORKSTATION', stencilStyle)
@@ -365,7 +706,7 @@ export class LabScene extends Phaser.Scene {
     const padX = 14;
     const w = Math.max(48, labelText.width + padX);
     const h = 19;
-    pillBg.fillStyle(0x090d14, 0.9);
+    pillBg.fillStyle(0x090d14, 0.92);
     pillBg.fillRoundedRect(-w / 2, -h / 2, w, h, 5);
     pillBg.lineStyle(1, info.accentHex, 0.65);
     pillBg.strokeRoundedRect(-w / 2, -h / 2, w, h, 5);
@@ -374,7 +715,6 @@ export class LabScene extends Phaser.Scene {
       .container(config.x, config.y + config.labelOffsetY, [pillBg, labelText])
       .setDepth(40);
 
-    // Allow clicking directly on a station's code pill or sprite area when nearby
     this.stations.push({
       info,
       x: config.x,
@@ -391,62 +731,64 @@ export class LabScene extends Phaser.Scene {
     obstacles: Phaser.Physics.Arcade.StaticGroup,
   ): void {
     // 1. Twin Production Server Racks (Top-Left: SRV-RACK-A)
+    // Label placed below rack front (+50) so it stays completely clear of ZONE A floor text
     const rack1 = this.add
-      .sprite(136, 158, TEXTURE_KEYS.SERVER_RACK_A)
+      .sprite(136, 166, TEXTURE_KEYS.SERVER_RACK_A)
       .setDepth(14);
     const rack2 = this.add
-      .sprite(238, 158, TEXTURE_KEYS.SERVER_RACK_B)
+      .sprite(238, 166, TEXTURE_KEYS.SERVER_RACK_B)
       .setDepth(14);
     rack1.play('rack_led_blink');
     rack2.play({ key: 'rack_led_blink', startFrame: 1 });
 
-    this.addStaticColliderBox(obstacles, 187, 156, 194, 62);
+    this.addStaticColliderBox(obstacles, 187, 164, 194, 62);
     this.registerInteractiveStation({
       id: 'server_rack',
       x: 187,
-      y: 158,
+      y: 166,
       haloWidth: 204,
       haloHeight: 76,
       interactRadius: 118,
-      labelOffsetY: -48,
+      labelOffsetY: 50,
     });
 
     // 2. Wall Ethernet Patch Drop (North Wall Center-Left: WJ-01)
-    this.add.image(426, 76, TEXTURE_KEYS.WALL_JACK).setDepth(12);
+    this.add.image(426, 78, TEXTURE_KEYS.WALL_JACK).setDepth(12);
     this.registerInteractiveStation({
       id: 'wall_jack',
       x: 426,
-      y: 78,
+      y: 80,
       haloWidth: 66,
       haloHeight: 38,
       interactRadius: 88,
-      labelOffsetY: -26,
+      labelOffsetY: 28,
     });
 
     // 3. Core 8-Port Managed Switch Table (Top-Right: SW-01)
-    this.add.image(648, 162, TEXTURE_KEYS.SWITCH_BENCH).setDepth(14);
-    this.addStaticColliderBox(obstacles, 648, 160, 122, 56);
+    // Label placed cleanly below switch (+48) to stay clear of ZONE B floor text
+    this.add.image(648, 168, TEXTURE_KEYS.SWITCH_BENCH).setDepth(14);
+    this.addStaticColliderBox(obstacles, 648, 166, 122, 56);
     this.registerInteractiveStation({
       id: 'switch',
       x: 648,
-      y: 162,
+      y: 168,
       haloWidth: 138,
       haloHeight: 74,
-      interactRadius: 106,
-      labelOffsetY: -46,
+      interactRadius: 108,
+      labelOffsetY: 48,
     });
 
     // 4. ISP Edge Router / Modem Pedestal (Top-Far-Right: RTR-01)
-    this.add.image(816, 162, TEXTURE_KEYS.ROUTER_UNIT).setDepth(14);
-    this.addStaticColliderBox(obstacles, 816, 160, 100, 56);
+    this.add.image(816, 168, TEXTURE_KEYS.ROUTER_UNIT).setDepth(14);
+    this.addStaticColliderBox(obstacles, 816, 166, 100, 56);
     this.registerInteractiveStation({
       id: 'router',
       x: 816,
-      y: 162,
+      y: 168,
       haloWidth: 116,
       haloHeight: 74,
-      interactRadius: 102,
-      labelOffsetY: -46,
+      interactRadius: 104,
+      labelOffsetY: 48,
     });
 
     // 5. Engineer Workstation Desk (Bottom-Left: PC-01 — synced to Zustand build!)
@@ -505,7 +847,6 @@ export class LabScene extends Phaser.Scene {
       return;
     }
 
-    // Normalize diagonal movement vector so speed is uniform in all 8 directions
     const length = Math.hypot(vx, vy);
     const normX = (vx / length) * PLAYER_SPEED;
     const normY = (vy / length) * PLAYER_SPEED;

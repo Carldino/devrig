@@ -129,3 +129,24 @@ svg {
 .animate-power-cta {
   animation: rig-pulse-ring 2.6s ease-in-out infinite;
 }
+
+/* Dark matte studio overrides for @xyflow/react controls */
+.devrig-flow-controls {
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5) !important;
+}
+
+.devrig-flow-controls button {
+  background: rgba(13, 19, 29, 0.92) !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
+  color: #cbd5e1 !important;
+  fill: #cbd5e1 !important;
+}
+
+.devrig-flow-controls button:hover {
+  background: rgba(30, 41, 59, 0.95) !important;
+  color: #34d399 !important;
+  fill: #34d399 !important;
+}
