@@ -3,12 +3,12 @@
 import { useMemo, useState } from 'react';
 import { MissionBanner } from '@/components/MissionBanner';
 import { DetailedPartThumbnail } from '@/components/RigGraphics';
-import partsData from '@/data/parts.json';
-import { useGame } from '@/context/GameContext';
 import { playInstallSound, playRemoveSound } from '@/lib/sound';
+import { VALIDATED_PARTS } from '@/schemas/hardwareSchema';
+import { useGameStore } from '@/store/useGameStore';
 import type { HardwarePart, PartCategory } from '@/types/hardware';
 
-const PARTS_CATALOG: HardwarePart[] = partsData as HardwarePart[];
+const PARTS_CATALOG: readonly HardwarePart[] = VALIDATED_PARTS;
 
 type CategoryFilter = 'all' | PartCategory;
 
@@ -148,8 +148,12 @@ interface ShopProps {
 }
 
 export function Shop({ onOpenMissions }: ShopProps) {
-  const { activeLevel, startingBudget, budget, inventory, buyPart, sellPart } =
-    useGame();
+  const activeLevel = useGameStore((s) => s.activeMission);
+  const startingBudget = useGameStore((s) => s.startingBudget);
+  const budget = useGameStore((s) => s.budget);
+  const inventory = useGameStore((s) => s.inventory);
+  const buyPart = useGameStore((s) => s.buyPart);
+  const sellPart = useGameStore((s) => s.sellPart);
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilter>('all');
   const [showInventoryTray, setShowInventoryTray] = useState(false);

@@ -14,7 +14,6 @@ import {
   DetailedPartThumbnail,
   DetailedRigCanvas,
 } from '@/components/RigGraphics';
-import { useGame } from '@/context/GameContext';
 import {
   calculateRecommendedPsuWattage,
   calculateTotalWattage,
@@ -27,6 +26,7 @@ import {
   playPowerOnSound,
   playRemoveSound,
 } from '@/lib/sound';
+import { useGameStore } from '@/store/useGameStore';
 import type {
   CompatibilityResult,
   HardwarePart,
@@ -183,17 +183,15 @@ function getSlotBadges(part: HardwarePart): string[] {
 }
 
 export function Workbench({ onOpenShop, onOpenMissions }: WorkbenchProps) {
-  const {
-    activeLevel,
-    startingBudget,
-    budget,
-    inventory,
-    installedParts,
-    installPart,
-    uninstallPart,
-    sellPart,
-    markLevelCompleted,
-  } = useGame();
+  const activeLevel = useGameStore((s) => s.activeMission);
+  const startingBudget = useGameStore((s) => s.startingBudget);
+  const budget = useGameStore((s) => s.budget);
+  const inventory = useGameStore((s) => s.inventory);
+  const installedParts = useGameStore((s) => s.installedParts);
+  const installPart = useGameStore((s) => s.installPart);
+  const uninstallPart = useGameStore((s) => s.uninstallPart);
+  const sellPart = useGameStore((s) => s.sellPart);
+  const markLevelCompleted = useGameStore((s) => s.completeMission);
 
   const [selectedCategory, setSelectedCategory] = useState<
     PartCategory | 'all'

@@ -1,5 +1,5 @@
-import partsData from '@/data/parts.json';
 import { validateBuild } from '@/lib/compatibility';
+import { VALIDATED_PARTS } from '@/schemas/hardwareSchema';
 import type { HardwarePart, PartCategory, PCBuild } from '@/types/hardware';
 import type {
   Level,
@@ -8,7 +8,7 @@ import type {
   PresetPartIds,
 } from '@/types/level';
 
-const DEFAULT_PARTS_CATALOG: HardwarePart[] = partsData as HardwarePart[];
+const DEFAULT_PARTS_CATALOG: readonly HardwarePart[] = VALIDATED_PARTS;
 
 const ALL_CATEGORIES: readonly PartCategory[] = [
   'cpu',

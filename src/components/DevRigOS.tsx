@@ -9,7 +9,6 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { useGame } from '@/context/GameContext';
 import { validateLevel } from '@/lib/levelValidator';
 import {
   autocompleteCommand,
@@ -20,6 +19,7 @@ import {
   type TerminalLineTone,
   type TerminalOutputLine,
 } from '@/lib/terminalCommands';
+import { useGameStore } from '@/store/useGameStore';
 
 interface DevRigOSProps {
   onShutdown: () => void;
@@ -53,7 +53,8 @@ const LINE_TONE_CLASS: Record<TerminalLineTone, string> = {
 };
 
 export function DevRigOS({ onShutdown }: DevRigOSProps) {
-  const { activeLevel, installedParts } = useGame();
+  const activeLevel = useGameStore((s) => s.activeMission);
+  const installedParts = useGameStore((s) => s.installedParts);
 
   const levelValidation = useMemo(
     () => (activeLevel ? validateLevel(activeLevel, installedParts) : null),

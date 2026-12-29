@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BenchmarkPanel } from '@/components/BenchmarkPanel';
-import { INITIAL_BUDGET, type InstalledParts } from '@/context/GameContext';
 import { playBiosBeep } from '@/lib/sound';
+import { INITIAL_BUDGET, type InstalledParts } from '@/store/useGameStore';
 import type { CompatibilityResult, PostCheckStatus } from '@/types/hardware';
 import type { Level, LevelValidationResult } from '@/types/level';
 

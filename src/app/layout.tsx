@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { Inter, JetBrains_Mono } from 'next/font/google';
-import { GameProvider } from '@/context/GameContext';
 import './globals.css';
 
 const inter = Inter({
@@ -28,7 +27,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       className={`${inter.variable} ${jetbrainsMono.variable} dark h-full antialiased`}
     >
       <body className="min-h-full bg-[#080B10] font-sans text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
-        <GameProvider>{children}</GameProvider>
+        {children}
       </body>
     </html>
   );

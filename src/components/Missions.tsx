@@ -1,11 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import levelsData from '@/data/levels.json';
-import { INITIAL_BUDGET, useGame } from '@/context/GameContext';
+import { VALIDATED_LEVELS } from '@/schemas/levelSchema';
+import { INITIAL_BUDGET, useGameStore } from '@/store/useGameStore';
 import type { Level, LevelDifficulty, LevelMode } from '@/types/level';
 
-const LEVELS_CATALOG: Level[] = levelsData as Level[];
+const LEVELS_CATALOG: readonly Level[] = VALIDATED_LEVELS;
 
 interface MissionsProps {
   onSelectShop: () => void;
@@ -76,8 +76,10 @@ export function Missions({
   onSelectShop,
   onSelectWorkbench,
 }: MissionsProps) {
-  const { activeLevel, completedLevelIds, startLevel, startFreeBuild } =
-    useGame();
+  const activeLevel = useGameStore((s) => s.activeMission);
+  const completedLevelIds = useGameStore((s) => s.completedMissions);
+  const startLevel = useGameStore((s) => s.loadMission);
+  const startFreeBuild = useGameStore((s) => s.startFreeBuild);
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
 
   const completedSet = useMemo(

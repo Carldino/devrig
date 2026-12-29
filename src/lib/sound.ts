@@ -1,74 +1,9 @@
-'use client';
+import { useGameStore } from '@/store/useGameStore';
 
 /**
- * Zero-dependency 8-bit / 16-bit Web Audio API hardware & BIOS sound synthesizer.
- * Includes localStorage-backed mute state compatible with React useSyncExternalStore.
+ * Zero-dependency Web Audio API hardware & BIOS sound synthesizer.
+ * Reads `sfxEnabled` directly from `useGameStore.getState()`.
  */
-
-const SFX_MUTED_STORAGE_KEY = 'devrig_sfx_muted_v1';
-const SFX_MUTED_EVENT = 'devrig-sfx-muted-change';
-
-let cachedMutedRaw: string | null = null;
-let cachedMutedBool = false;
-
-export function getSoundMutedSnapshot(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  try {
-    const raw = window.localStorage.getItem(SFX_MUTED_STORAGE_KEY);
-    if (raw === cachedMutedRaw) {
-      return cachedMutedBool;
-    }
-    cachedMutedRaw = raw;
-    cachedMutedBool = raw === 'true';
-    return cachedMutedBool;
-  } catch {
-    return false;
-  }
-}
-
-export function getSoundMutedServerSnapshot(): boolean {
-  return false;
-}
-
-export function subscribeSoundMuted(callback: () => void): () => void {
-  if (typeof window === 'undefined') {
-    return () => {};
-  }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === SFX_MUTED_STORAGE_KEY) {
-      callback();
-    }
-  };
-  window.addEventListener('storage', onStorage);
-  window.addEventListener(SFX_MUTED_EVENT, callback);
-  return () => {
-    window.removeEventListener('storage', onStorage);
-    window.removeEventListener(SFX_MUTED_EVENT, callback);
-  };
-}
-
-export function setSoundMuted(muted: boolean): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  try {
-    const serialized = muted ? 'true' : 'false';
-    window.localStorage.setItem(SFX_MUTED_STORAGE_KEY, serialized);
-    cachedMutedRaw = serialized;
-    cachedMutedBool = muted;
-    window.dispatchEvent(new Event(SFX_MUTED_EVENT));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function toggleSoundMuted(): boolean {
-  const next = !getSoundMutedSnapshot();
-  setSoundMuted(next);
-  return next;
-}
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -76,7 +11,7 @@ function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') {
     return null;
   }
-  if (getSoundMutedSnapshot()) {
+  if (!useGameStore.getState().sfxEnabled) {
     return null;
   }
   try {
@@ -147,7 +82,6 @@ export function playInstallSound(): void {
   if (!ctx) return;
 
   const now = ctx.currentTime;
-  // Initial mechanical contact click
   scheduleTone(ctx, {
     type: 'square',
     freqStart: 240,
@@ -156,11 +90,10 @@ export function playInstallSound(): void {
     duration: 0.04,
     gain: 0.09,
   });
-  // Positive lock-in snap
   scheduleTone(ctx, {
     type: 'square',
-    freqStart: 587.33, // D5
-    freqEnd: 880, // A5
+    freqStart: 587.33,
+    freqEnd: 880,
     startTime: now + 0.042,
     duration: 0.065,
     gain: 0.1,
@@ -168,7 +101,7 @@ export function playInstallSound(): void {
 }
 
 /**
- * Soft retro unlatch blip when removing a part from a slot.
+ * Soft unlatch blip when removing a part from a slot.
  */
 export function playRemoveSound(): void {
   const ctx = getAudioContext();
@@ -201,8 +134,6 @@ export function playPowerOnSound(): void {
   if (!ctx) return;
 
   const now = ctx.currentTime;
-
-  // Low fan / capacitor spin-up hum
   scheduleTone(ctx, {
     type: 'sawtooth',
     freqStart: 75,
@@ -212,7 +143,6 @@ export function playPowerOnSound(): void {
     gain: 0.045,
   });
 
-  // 16-bit rising triad power chime (C5 -> E5 -> G5 -> C6)
   const notes = [523.25, 659.25, 783.99, 1046.5];
   notes.forEach((freq, index) => {
     scheduleTone(ctx, {
@@ -235,7 +165,6 @@ export function playBiosBeep(passed: boolean): void {
   if (!ctx) return;
 
   const now = ctx.currentTime;
-
   if (passed) {
     scheduleTone(ctx, {
       type: 'square',
@@ -247,7 +176,6 @@ export function playBiosBeep(passed: boolean): void {
     return;
   }
 
-  // Error beep pattern: 1 long (300ms) + 2 short (120ms each)
   scheduleTone(ctx, {
     type: 'square',
     freqStart: 440,

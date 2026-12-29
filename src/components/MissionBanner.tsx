@@ -1,16 +1,18 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useGame } from '@/context/GameContext';
 import { validateLevel } from '@/lib/levelValidator';
+import { useGameStore } from '@/store/useGameStore';
 
 interface MissionBannerProps {
   onOpenMissions: () => void;
 }
 
 export function MissionBanner({ onOpenMissions }: MissionBannerProps) {
-  const { activeLevel, installedParts, completedLevelIds, startFreeBuild } =
-    useGame();
+  const activeLevel = useGameStore((s) => s.activeMission);
+  const installedParts = useGameStore((s) => s.installedParts);
+  const completedLevelIds = useGameStore((s) => s.completedMissions);
+  const startFreeBuild = useGameStore((s) => s.startFreeBuild);
   const [showHint, setShowHint] = useState(false);
 
   const validation = useMemo(() => {

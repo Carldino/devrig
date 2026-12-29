@@ -1,19 +1,11 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
 import { DetailedPartThumbnail } from '@/components/RigGraphics';
-import levelsData from '@/data/levels.json';
-import { useGame } from '@/context/GameContext';
-import {
-  getSoundMutedServerSnapshot,
-  getSoundMutedSnapshot,
-  playInstallSound,
-  subscribeSoundMuted,
-  toggleSoundMuted,
-} from '@/lib/sound';
-import type { Level } from '@/types/level';
+import { playInstallSound } from '@/lib/sound';
+import { VALIDATED_LEVELS } from '@/schemas/levelSchema';
+import { useGameStore } from '@/store/useGameStore';
 
-const TOTAL_MISSIONS = (levelsData as Level[]).length;
+const TOTAL_MISSIONS = VALIDATED_LEVELS.length;
 
 export type ActiveTab = 'missions' | 'shop' | 'workbench';
 
@@ -27,21 +19,15 @@ function formatCurrency(amount: number): string {
 }
 
 export function Header({ activeTab, onTabChange }: HeaderProps) {
-  const {
-    activeLevel,
-    startingBudget,
-    budget,
-    inventory,
-    installedParts,
-    completedLevelIds,
-    resetGame,
-  } = useGame();
-
-  const isMuted = useSyncExternalStore(
-    subscribeSoundMuted,
-    getSoundMutedSnapshot,
-    getSoundMutedServerSnapshot,
-  );
+  const activeMission = useGameStore((s) => s.activeMission);
+  const startingBudget = useGameStore((s) => s.startingBudget);
+  const budget = useGameStore((s) => s.budget);
+  const inventory = useGameStore((s) => s.inventory);
+  const installedParts = useGameStore((s) => s.installedParts);
+  const completedMissions = useGameStore((s) => s.completedMissions);
+  const sfxEnabled = useGameStore((s) => s.sfxEnabled);
+  const toggleSfx = useGameStore((s) => s.toggleSfx);
+  const resetGame = useGameStore((s) => s.resetGame);
 
   const installedCount = Object.values(installedParts).filter(Boolean).length;
 
@@ -55,8 +41,8 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
   const canReset = inventory.length > 0 || budget !== startingBudget;
 
   const handleToggleSound = () => {
-    const nowMuted = toggleSoundMuted();
-    if (!nowMuted) {
+    const enabledNow = toggleSfx();
+    if (enabledNow) {
       playInstallSound();
     }
   };
@@ -95,7 +81,7 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
           >
             <span>Missions</span>
             <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-[11px] text-emerald-400">
-              {completedLevelIds.length}/{TOTAL_MISSIONS}
+              {completedMissions.length}/{TOTAL_MISSIONS}
             </span>
           </button>
 
@@ -132,13 +118,13 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
           <div
             className="studio-inset flex items-center gap-2 rounded-xl px-3 py-1.5"
             title={
-              activeLevel?.mode === 'troubleshoot'
+              activeMission?.mode === 'troubleshoot'
                 ? `Repair cash available (started with ${formatCurrency(startingBudget)})`
                 : `Remaining budget out of ${formatCurrency(startingBudget)}`
             }
           >
             <span className="text-[11px] font-medium tracking-wider text-slate-400 uppercase">
-              {activeLevel?.mode === 'troubleshoot' ? 'Cash' : 'Budget'}
+              {activeMission?.mode === 'troubleshoot' ? 'Cash' : 'Budget'}
             </span>
             <span
               className={`font-mono text-sm font-semibold tabular-nums ${budgetToneClass}`}
@@ -160,10 +146,14 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
           <button
             type="button"
             onClick={handleToggleSound}
-            aria-pressed={!isMuted}
-            title={isMuted ? 'Unmute hardware sound effects' : 'Mute hardware sound effects'}
+            aria-pressed={sfxEnabled}
+            title={
+              sfxEnabled
+                ? 'Mute hardware sound effects'
+                : 'Unmute hardware sound effects'
+            }
             className={`studio-inset flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              isMuted
+              !sfxEnabled
                 ? 'text-slate-500 hover:text-slate-300'
                 : 'text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300'
             }`}
@@ -179,7 +169,7 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
               aria-hidden="true"
             >
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              {isMuted ? (
+              {!sfxEnabled ? (
                 <>
                   <line x1="23" y1="9" x2="17" y2="15" />
                   <line x1="17" y1="9" x2="23" y2="15" />
@@ -191,8 +181,8 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
                 </>
               )}
             </svg>
-            <span className="hidden md:inline font-mono text-[11px]">
-              {isMuted ? 'Muted' : 'SFX'}
+            <span className="hidden font-mono text-[11px] md:inline">
+              {sfxEnabled ? 'SFX' : 'Muted'}
             </span>
           </button>
 
@@ -201,8 +191,8 @@ export function Header({ activeTab, onTabChange }: HeaderProps) {
               type="button"
               onClick={resetGame}
               title={
-                activeLevel
-                  ? `Restart mission: ${activeLevel.title}`
+                activeMission
+                  ? `Restart mission: ${activeMission.title}`
                   : 'Reset budget and clear all parts'
               }
               className="studio-inset cursor-pointer rounded-xl px-3 py-1.5 text-xs font-medium text-slate-400 transition-colors hover:border-rose-500/40 hover:text-rose-300"

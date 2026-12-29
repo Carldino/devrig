@@ -1,13 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Header, type ActiveTab } from '@/components/Header';
 import { Missions } from '@/components/Missions';
 import { Shop } from '@/components/Shop';
 import { Workbench } from '@/components/Workbench';
+import { useGameStore } from '@/store/useGameStore';
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('missions');
+
+  useEffect(() => {
+    void useGameStore.persist.rehydrate();
+  }, []);
 
   return (
     <div className="flex min-h-screen flex-col">
