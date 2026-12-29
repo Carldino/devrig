@@ -362,13 +362,14 @@ export function simulatePing(
     // Locate any device configured with targetIp
     const matchingDevices: Array<{
       device: NetworkDevice;
+      portId: string;
       iface: InterfaceConfig;
     }> = [];
     for (const dev of Object.values(topology.devices)) {
       if (dev.id === sourceDeviceId) continue;
-      for (const iface of Object.values(dev.interfaces)) {
+      for (const [portId, iface] of Object.entries(dev.interfaces)) {
         if (iface.ip === targetIp) {
-          matchingDevices.push({ device: dev, iface });
+          matchingDevices.push({ device: dev, portId, iface });
         }
       }
     }
@@ -401,7 +402,11 @@ export function simulatePing(
 
     if (!l2Path) {
       const haltedHops = getLocalSwitchHops(topology, sourceDeviceId);
-      const targetLinks = getLinksForDevice(topology.links, bestTarget.device.id);
+      const targetLinks = getLinksForDevice(
+        topology.links,
+        bestTarget.device.id,
+        bestTarget.portId,
+      );
       if (targetLinks.length === 0) {
         return {
           success: false,
@@ -410,7 +415,7 @@ export function simulatePing(
           hops: haltedHops,
           latencyMs: 0,
           ttl: 0,
-          reason: `Layer 1 Physical Fault: Target ${bestTarget.device.code} (${targetIp}) has no Ethernet cable plugged in. Patch ${bestTarget.device.code} into Core Switch SW-01.`,
+          reason: `Layer 1 Physical Fault: Target ${bestTarget.device.code} (${targetIp}) has no Ethernet cable plugged into ${bestTarget.portId}. Patch ${bestTarget.device.code} (${bestTarget.portId}) into Core Switch SW-01.`,
           errorLayer: 1,
           warnings,
         };

@@ -17,7 +17,7 @@
 2. **BIOS POST, Benchmarking & DevRig OS (`BIOS POST` · `XTerm.js`)**
    - Power on your rig to step through authentic BIOS POST checks and beep codes.
    - Run the Gaming, Workstation/Compile, Value, and Bottleneck Analyzer.
-   - Boot into an interactive **XTerm.js** Linux shell supporting hardware (`neofetch`, `lscpu`, `free -h`, `df -h`, `lspci`, `benchmark`) and networking (`ip addr`, `ip route`, `ping`, `traceroute`, `arp -a`, `nslookup`) commands.
+   - Boot into an interactive **XTerm.js** Linux shell supporting hardware (`neofetch`, `lscpu`, `free -h`, `df -h`, `lspci`, `benchmark`), networking (`ip addr`, `ip route`, `ping`, `traceroute`, `arp -a`, `nslookup`), and Linux basics (`ls`, `pwd`, `whoami`, `hostname`, `uname -a`, `clear`).
 3. **2D Top-Down Network Engineering Lab (`Phaser 3` · `React Flow` · `XTerm.js`)**
    - Walk an engineer around a 2D server room (`WASD` / Arrows + `E`), grab Cat6A patch cables from `CAB-BIN`, drag live Bezier cables across the floor, and patch `PC-01`, `SW-01`, `RTR-01`, `WJ-01`, and `SRV-RACK-A`.
    - Solve **data-driven Lab Tickets** covering OSI Layers 1–3 (unplugged links, broken WAN uplinks, wrong subnets, misconfigured default gateways, and duplicate IP conflicts).

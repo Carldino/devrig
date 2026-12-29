@@ -141,6 +141,36 @@ export const AVAILABLE_COMMANDS: readonly CommandDefinition[] = [
     description: 'Query configured DNS server for lab or external domains',
   },
   {
+    command: 'ls',
+    usage: 'ls [-la] [path]',
+    category: 'system',
+    description: 'List files in the simulated DevRig home or /etc directory',
+  },
+  {
+    command: 'pwd',
+    usage: 'pwd',
+    category: 'system',
+    description: 'Print current working directory (/home/devrig)',
+  },
+  {
+    command: 'whoami',
+    usage: 'whoami',
+    category: 'system',
+    description: 'Print current logged-in shell user (devrig)',
+  },
+  {
+    command: 'hostname',
+    usage: 'hostname',
+    category: 'system',
+    description: 'Print current workstation hostname (pc-01)',
+  },
+  {
+    command: 'uname',
+    usage: 'uname -a',
+    category: 'system',
+    description: 'Print DevRig OS Linux kernel release and architecture',
+  },
+  {
     command: 'clear',
     usage: 'clear',
     category: 'system',
@@ -1085,6 +1115,213 @@ function runArpCommand(network?: TerminalNetworkContext): TerminalCommandResult 
   return { lines, action: 'none' };
 }
 
+interface SimulatedFileEntry {
+  name: string;
+  permissions: string;
+  size: number;
+  isDir?: boolean;
+  hidden?: boolean;
+  tone?: TerminalLineTone;
+}
+
+const SIMULATED_DIRECTORIES: Record<string, readonly SimulatedFileEntry[]> = {
+  '/home/devrig': [
+    { name: '.bashrc', permissions: '-rw-r--r--', size: 3771, hidden: true, tone: 'muted' },
+    { name: '.profile', permissions: '-rw-r--r--', size: 807, hidden: true, tone: 'muted' },
+    { name: 'README.txt', permissions: '-rw-r--r--', size: 412, tone: 'default' },
+    { name: 'lab-notes.md', permissions: '-rw-r--r--', size: 684, tone: 'default' },
+    { name: 'scripts/', permissions: 'drwxr-xr-x', size: 4096, isDir: true, tone: 'info' },
+  ],
+  '/etc': [
+    { name: 'hostname', permissions: '-rw-r--r--', size: 6, tone: 'default' },
+    { name: 'hosts', permissions: '-rw-r--r--', size: 224, tone: 'default' },
+    { name: 'resolv.conf', permissions: '-rw-r--r--', size: 88, tone: 'accent' },
+  ],
+  '/': [
+    { name: 'bin/', permissions: 'drwxr-xr-x', size: 4096, isDir: true, tone: 'info' },
+    { name: 'dev/', permissions: 'drwxr-xr-x', size: 3820, isDir: true, tone: 'info' },
+    { name: 'etc/', permissions: 'drwxr-xr-x', size: 4096, isDir: true, tone: 'info' },
+    { name: 'home/', permissions: 'drwxr-xr-x', size: 4096, isDir: true, tone: 'info' },
+    { name: 'proc/', permissions: 'dr-xr-xr-x', size: 0, isDir: true, tone: 'info' },
+    { name: 'tmp/', permissions: 'drwxrwxrwt', size: 4096, isDir: true, tone: 'info' },
+    { name: 'var/', permissions: 'drwxr-xr-x', size: 4096, isDir: true, tone: 'info' },
+  ],
+};
+
+function getHostname(network?: TerminalNetworkContext): string {
+  return network?.sourceDeviceId ?? 'pc-01';
+}
+
+function runLsCommand(args: string[]): TerminalCommandResult {
+  let showAll = false;
+  let longFormat = false;
+  let targetPath = '/home/devrig';
+
+  for (const arg of args) {
+    if (arg.startsWith('-')) {
+      const flags = arg.slice(1);
+      for (const ch of flags) {
+        if (ch === 'a') showAll = true;
+        else if (ch === 'l') longFormat = true;
+        else {
+          return {
+            lines: [
+              {
+                text: `ls: invalid option -- '${ch}' (supported: -l, -a, -la)`,
+                tone: 'warn',
+              },
+            ],
+            action: 'none',
+          };
+        }
+      }
+    } else {
+      targetPath = arg;
+    }
+  }
+
+  const normalized =
+    targetPath === '~' || targetPath === '.' || targetPath === './'
+      ? '/home/devrig'
+      : targetPath.length > 1 && targetPath.endsWith('/')
+        ? targetPath.slice(0, -1)
+        : targetPath;
+
+  const entries = SIMULATED_DIRECTORIES[normalized];
+  if (!entries) {
+    return {
+      lines: [
+        {
+          text: `ls: cannot access '${targetPath}': No such file or directory`,
+          tone: 'error',
+        },
+      ],
+      action: 'none',
+    };
+  }
+
+  const visible = entries.filter((entry) => showAll || !entry.hidden);
+
+  if (!longFormat) {
+    return {
+      lines: [
+        {
+          text: visible.map((entry) => entry.name).join('  '),
+          tone: 'default',
+        },
+      ],
+      action: 'none',
+    };
+  }
+
+  const lines: TerminalOutputLine[] = [
+    { text: `total ${visible.length * 4}`, tone: 'muted' },
+  ];
+
+  if (showAll) {
+    lines.push({
+      text: 'drwxr-xr-x 3 devrig devrig  4096 Dec 29 19:00 .',
+      tone: 'info',
+    });
+    lines.push({
+      text: 'drwxr-xr-x 3 root   root    4096 Dec 29 19:00 ..',
+      tone: 'info',
+    });
+  }
+
+  for (const entry of visible) {
+    const owner = normalized === '/home/devrig' ? 'devrig devrig' : 'root   root  ';
+    lines.push({
+      text: `${entry.permissions} 1 ${owner} ${padLeft(String(entry.size), 5)} Dec 29 19:00 ${entry.name}`,
+      tone: entry.tone ?? 'default',
+    });
+  }
+
+  return { lines, action: 'none' };
+}
+
+function runPwdCommand(): TerminalCommandResult {
+  return {
+    lines: [{ text: '/home/devrig', tone: 'default' }],
+    action: 'none',
+  };
+}
+
+function runWhoamiCommand(): TerminalCommandResult {
+  return {
+    lines: [{ text: 'devrig', tone: 'default' }],
+    action: 'none',
+  };
+}
+
+function runHostnameCommand(
+  args: string[],
+  network?: TerminalNetworkContext,
+): TerminalCommandResult {
+  const host = getHostname(network);
+  if (args.includes('-f') || args.includes('--fqdn')) {
+    return {
+      lines: [{ text: `${host}.devrig.local`, tone: 'default' }],
+      action: 'none',
+    };
+  }
+  return {
+    lines: [{ text: host, tone: 'default' }],
+    action: 'none',
+  };
+}
+
+function runUnameCommand(
+  args: string[],
+  network?: TerminalNetworkContext,
+): TerminalCommandResult {
+  const host = getHostname(network);
+  if (args.length === 0 || args.includes('-s')) {
+    return {
+      lines: [{ text: 'Linux', tone: 'default' }],
+      action: 'none',
+    };
+  }
+  if (args.includes('-a') || args.includes('--all')) {
+    return {
+      lines: [
+        {
+          text: `Linux ${host} 6.12.0-devrig #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux`,
+          tone: 'info',
+        },
+      ],
+      action: 'none',
+    };
+  }
+  if (args.includes('-r')) {
+    return {
+      lines: [{ text: '6.12.0-devrig', tone: 'default' }],
+      action: 'none',
+    };
+  }
+  if (args.includes('-m')) {
+    return {
+      lines: [{ text: 'x86_64', tone: 'default' }],
+      action: 'none',
+    };
+  }
+  if (args.includes('-n')) {
+    return {
+      lines: [{ text: host, tone: 'default' }],
+      action: 'none',
+    };
+  }
+  return {
+    lines: [
+      {
+        text: `uname: unsupported option '${args.join(' ')}' (try 'uname -a')`,
+        tone: 'warn',
+      },
+    ],
+    action: 'none',
+  };
+}
+
 function runCatCommand(
   args: string[],
   network?: TerminalNetworkContext,
@@ -1110,6 +1347,55 @@ function runCatCommand(
       });
     }
     return { lines, action: 'none' };
+  }
+
+  if (filePath === '/etc/hostname') {
+    return {
+      lines: [{ text: getHostname(network), tone: 'default' }],
+      action: 'none',
+    };
+  }
+
+  if (filePath === '/etc/hosts') {
+    const host = getHostname(network);
+    const srvIp =
+      network?.topology.devices['srv-01']?.interfaces.eth0?.ip || '192.168.1.50';
+    const gwIp =
+      network?.topology.devices['rtr-01']?.interfaces.lan0?.ip || '192.168.1.1';
+    return {
+      lines: [
+        { text: '127.0.0.1       localhost', tone: 'muted' },
+        { text: `127.0.1.1       ${host}.devrig.local ${host}`, tone: 'default' },
+        { text: `${gwIp}     gateway.local rtr-01`, tone: 'info' },
+        { text: `${srvIp}    srv.devrig.local srv-rack-a`, tone: 'info' },
+      ],
+      action: 'none',
+    };
+  }
+
+  if (filePath === 'README.txt' || filePath === '/home/devrig/README.txt') {
+    return {
+      lines: [
+        { text: 'DevRig OS Lab Workstation Quick Reference', tone: 'accent' },
+        {
+          text: "Run 'help' for hardware diagnostics (neofetch, lscpu, benchmark) and networking tools (ip addr, ping, traceroute).",
+          tone: 'default',
+        },
+      ],
+      action: 'none',
+    };
+  }
+
+  if (filePath === 'lab-notes.md' || filePath === '/home/devrig/lab-notes.md') {
+    return {
+      lines: [
+        { text: '# Floor 01 Lab Subnet Plan (192.168.1.0/24)', tone: 'accent' },
+        { text: '- RTR-01 (Gateway):   192.168.1.1/24 (LAN0) -> WJ-01 (WAN0)', tone: 'default' },
+        { text: '- SRV-RACK-A (DNS):   192.168.1.50/24', tone: 'default' },
+        { text: '- PC-01 (Workstation): 192.168.1.10/24 or DHCP', tone: 'default' },
+      ],
+      action: 'none',
+    };
   }
 
   return {
@@ -1448,6 +1734,21 @@ export function executeTerminalCommand(
     case 'dig':
       return runNslookupCommand(args, network);
 
+    case 'ls':
+      return runLsCommand(args);
+
+    case 'pwd':
+      return runPwdCommand();
+
+    case 'whoami':
+      return runWhoamiCommand();
+
+    case 'hostname':
+      return runHostnameCommand(lowerArgs, network);
+
+    case 'uname':
+      return runUnameCommand(lowerArgs, network);
+
     case 'clear':
       return { lines: [], action: 'clear' };
 
@@ -1506,6 +1807,11 @@ export function autocompleteCommand(partial: string): string | null {
     'arp -a',
     'cat /etc/resolv.conf',
     'nslookup ',
+    'ls',
+    'pwd',
+    'whoami',
+    'hostname',
+    'uname -a',
     'clear',
     'shutdown',
     'exit',

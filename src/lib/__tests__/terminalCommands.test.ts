@@ -207,12 +207,71 @@ describe('Unified Pure CLI Engine (terminalCommands.ts)', () => {
     expect(failLookup).toContain('[OSI LAYER 1]');
   });
 
-  it('supports ANSI formatting and Tab autocomplete for networking commands', () => {
+  it('supports ANSI formatting and Tab autocomplete for networking and basic Linux commands', () => {
     const ansi = formatLineToAnsi({ text: 'LINK UP', tone: 'accent' });
     expect(ansi).toContain('\x1b[');
     expect(ansi).toContain('LINK UP');
     expect(autocompleteCommand('trace')).toBe('traceroute ');
     expect(autocompleteCommand('nsl')).toBe('nslookup ');
     expect(autocompleteCommand('arp')).toBe('arp -a');
+    expect(autocompleteCommand('pw')).toBe('pwd');
+    expect(autocompleteCommand('who')).toBe('whoami');
+    expect(autocompleteCommand('ho')).toBe('hostname');
+    expect(autocompleteCommand('un')).toBe('uname -a');
+    expect(autocompleteCommand('cl')).toBe('clear');
+  });
+
+  it('supports simulated Linux shell basics (ls, pwd, whoami, hostname, uname -a, clear) and lists them in help', () => {
+    const helpOut = executeTerminalCommand('help', emptyBuild)
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(helpOut).toContain('ls [-la] [path]');
+    expect(helpOut).toContain('pwd');
+    expect(helpOut).toContain('whoami');
+    expect(helpOut).toContain('hostname');
+    expect(helpOut).toContain('uname -a');
+    expect(helpOut).toContain('clear');
+
+    const lsOut = executeTerminalCommand('ls', emptyBuild)
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(lsOut).toContain('README.txt');
+    expect(lsOut).toContain('lab-notes.md');
+    expect(lsOut).not.toContain('.bashrc');
+
+    const lsAllOut = executeTerminalCommand('ls -la /etc', emptyBuild)
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(lsAllOut).toContain('resolv.conf');
+    expect(lsAllOut).toContain('hosts');
+
+    const pwdOut = executeTerminalCommand('pwd', emptyBuild)
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(pwdOut).toBe('/home/devrig');
+
+    const whoamiOut = executeTerminalCommand('whoami', emptyBuild)
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(whoamiOut).toBe('devrig');
+
+    const hostOut = executeTerminalCommand('hostname', emptyBuild, {
+      topology: createWiredTopology(),
+    })
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(hostOut).toBe('pc-01');
+
+    const unameOut = executeTerminalCommand('uname -a', emptyBuild, {
+      topology: createWiredTopology(),
+    })
+      .lines.map((l) => l.text)
+      .join('\n');
+    expect(unameOut).toContain('Linux pc-01 6.12.0-devrig');
+    expect(unameOut).toContain('x86_64 GNU/Linux');
+
+    const clearRes = executeTerminalCommand('clear', emptyBuild);
+    expect(clearRes.action).toBe('clear');
+    expect(clearRes.lines).toEqual([]);
   });
 });

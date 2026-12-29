@@ -308,4 +308,22 @@ describe('Network Packet & ICMP Ping Simulator (simulator.ts)', () => {
     expect(res.warnings.length).toBeGreaterThan(0);
     expect(res.warnings[0]).toMatch(/Workbench/i);
   });
+
+  it('reports sw-01 as the halted hop when pc-01 is linked to sw-01 but rtr-01 lan0 is unplugged', () => {
+    const topology = createFullTopology();
+    // Unplug only rtr-01 lan0 (leave rtr-01 wan0 <-> wj-01 plugged)
+    topology.links = topology.links.filter(
+      (l) => !(l.fromDevice === 'rtr-01' && l.fromPort === 'lan0'),
+    );
+
+    const extRes = simulatePing(topology, 'pc-01', '8.8.8.8');
+    expect(extRes.success).toBe(false);
+    expect(extRes.errorLayer).toBe(1);
+    expect(extRes.hops).toEqual(['pc-01', 'sw-01']);
+
+    const gwRes = simulatePing(topology, 'pc-01', '192.168.1.1');
+    expect(gwRes.success).toBe(false);
+    expect(gwRes.errorLayer).toBe(1);
+    expect(gwRes.hops).toEqual(['pc-01', 'sw-01']);
+  });
 });
