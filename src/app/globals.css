@@ -150,3 +150,28 @@ svg {
   color: #34d399 !important;
   fill: #34d399 !important;
 }
+
+/* Dark matte studio overrides for XTerm.js viewport */
+.devrig-xterm-shell .xterm {
+  height: 100%;
+  padding: 2px 0;
+}
+
+.devrig-xterm-shell .xterm-viewport {
+  background-color: #0b1117 !important;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+
+.devrig-xterm-shell .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+
+.devrig-xterm-shell .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.devrig-xterm-shell .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}

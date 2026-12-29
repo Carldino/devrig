@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import {
   useCallback,
   useEffect,
@@ -11,6 +12,7 @@ import {
 import { z } from 'zod';
 import { NetworkTopology } from '@/components/NetworkTopology';
 import { DetailedPartThumbnail } from '@/components/RigGraphics';
+import type { ExternalTerminalCommand } from '@/components/terminal/XTermConsole';
 import {
   cidrFromMask,
   isValidIp,
@@ -31,6 +33,12 @@ import {
   playInstallSound,
   playRemoveSound,
 } from '@/lib/sound';
+import {
+  executeTerminalCommand,
+  getBootMotd,
+  type TerminalCommandResult,
+  type TerminalNetworkContext,
+} from '@/lib/terminalCommands';
 import { useGameStore, type InstalledParts } from '@/store/useGameStore';
 import {
   LAB_TO_NETWORK_ID,
@@ -38,11 +46,25 @@ import {
 } from '@/store/useNetworkStore';
 import type { PartCategory } from '@/types/hardware';
 
+const XTermConsole = dynamic(
+  () =>
+    import('@/components/terminal/XTermConsole').then((m) => m.XTermConsole),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[340px] w-full items-center justify-center rounded-xl border border-slate-800 bg-[#0b1117] font-mono text-xs text-slate-400 sm:h-[380px]">
+        Starting XTerm.js shell on PC-01...
+      </div>
+    ),
+  },
+);
+
 export interface NetworkLabProps {
   onOpenWorkbench?: () => void;
 }
 
 type LabViewMode = 'world' | 'topology';
+type WorkstationModalTab = 'config' | 'terminal';
 
 const WORKSTATION_SLOTS: Array<{ category: PartCategory; label: string }> = [
   { category: 'cpu', label: 'Processor' },
@@ -533,158 +555,168 @@ function InterfaceConfigEditor({
   );
 }
 
+const LAB_TERMINAL_PRESETS = [
+  { label: 'ip addr', cmd: 'ip addr' },
+  { label: 'ip route', cmd: 'ip route' },
+  { label: 'ping RTR-01', cmd: 'ping 192.168.1.1' },
+  { label: 'ping SRV', cmd: 'ping 192.168.1.50' },
+  { label: 'ping 8.8.8.8', cmd: 'ping 8.8.8.8' },
+  { label: 'traceroute 8.8.8.8', cmd: 'traceroute 8.8.8.8' },
+  { label: 'arp -a', cmd: 'arp -a' },
+  { label: 'nslookup srv', cmd: 'nslookup srv.devrig.local' },
+  { label: 'neofetch', cmd: 'neofetch' },
+  { label: 'clear', cmd: 'clear' },
+];
+
 /**
- * Compact ICMP Diagnostic Ping Tool on PC-01 (precursor to Step 4 full XTerm.js CLI).
+ * Real XTerm.js CLI workstation console embedded inside the PC-01 Network Lab modal.
  */
-function DiagnosticPingPanel() {
-  const devices = useNetworkStore((s) => s.devices);
-  const pingLogs = useNetworkStore((s) => s.pingLogs);
-  const runPing = useNetworkStore((s) => s.runPing);
-  const clearPingLogs = useNetworkStore((s) => s.clearPingLogs);
+function WorkstationTerminalPanel({
+  installedParts,
+  onCloseModal,
+}: {
+  installedParts: InstalledParts;
+  onCloseModal: () => void;
+}) {
+  const eth0 = useNetworkStore((s) => s.devices['pc-01']?.interfaces.eth0);
+  const links = useNetworkStore((s) => s.links);
+  const [externalCommand, setExternalCommand] =
+    useState<ExternalTerminalCommand | null>(null);
+  const seqRef = useRef(1);
 
-  const [targetIp, setTargetIp] = useState('192.168.1.50');
+  const eth0Up = useMemo(
+    () =>
+      links.some(
+        (l) =>
+          l.status === 'up' &&
+          ((l.fromDevice === 'pc-01' && l.fromPort === 'eth0') ||
+            (l.toDevice === 'pc-01' && l.toPort === 'eth0')),
+      ),
+    [links],
+  );
 
-  const presets = [
-    { label: 'Gateway (RTR-01)', ip: '192.168.1.1' },
-    { label: 'Server (SRV-RACK-A)', ip: '192.168.1.50' },
-    { label: 'Google DNS', ip: '8.8.8.8' },
-    { label: 'Cloudflare', ip: '1.1.1.1' },
-  ];
+  const ipBadge = useMemo(() => {
+    if (!eth0 || !isValidIp(eth0.ip)) {
+      return eth0?.dhcp ? 'DHCP (awaiting lease)' : 'unassigned';
+    }
+    const cidr = isValidSubnetMask(eth0.subnetMask)
+      ? `/${cidrFromMask(eth0.subnetMask)}`
+      : '/?';
+    return `${eth0.ip}${cidr}`;
+  }, [eth0]);
 
-  const executePing = (ip: string) => {
-    const res = runPing('pc-01', ip);
-    playBiosBeep(res.success);
-  };
+  const buildNetworkContext = useCallback((): TerminalNetworkContext => {
+    const net = useNetworkStore.getState();
+    return {
+      topology: {
+        devices: net.devices,
+        links: net.links,
+        pcHardwareReady: validateBuild(installedParts).isBootable,
+      },
+      sourceDeviceId: 'pc-01',
+      pingRunner: (sourceId, targetIp) =>
+        useNetworkStore.getState().runPing(sourceId, targetIp),
+    };
+  }, [installedParts]);
 
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!targetIp.trim()) return;
-    executePing(targetIp);
-  };
+  const welcomeLines = useMemo(
+    () => getBootMotd(installedParts, buildNetworkContext()),
+    // Generate initial login MOTD once when the terminal tab mounts
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [installedParts],
+  );
+
+  const handleCommand = useCallback(
+    (rawInput: string): TerminalCommandResult =>
+      executeTerminalCommand(rawInput, installedParts, buildNetworkContext()),
+    [installedParts, buildNetworkContext],
+  );
+
+  const handleCommandExecuted = useCallback(
+    (_command: string, result: TerminalCommandResult) => {
+      if (result.pingResult) {
+        playBiosBeep(result.pingResult.success);
+      }
+    },
+    [],
+  );
+
+  const runPreset = useCallback((cmd: string) => {
+    setExternalCommand({
+      id: seqRef.current++,
+      text: cmd,
+    });
+  }, []);
 
   return (
-    <div className="studio-inset space-y-3 rounded-xl p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-xs font-semibold tracking-wider text-emerald-300 uppercase">
-            Diagnostic ICMP Ping Tool (PC-01)
-          </h3>
-          <p className="text-[11px] text-slate-400">
-            Test Layer 1–3 connectivity and animate packets across the lab floor
-            and Topology View.
-          </p>
-        </div>
-        {pingLogs.length > 0 && (
-          <button
-            type="button"
-            onClick={clearPingLogs}
-            className="cursor-pointer rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-400 hover:text-slate-200"
+    <div className="space-y-3">
+      {/* Live NIC Telemetry Strip */}
+      <div className="studio-inset flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 font-mono text-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold ${
+              eth0Up
+                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                : 'border-amber-500/40 bg-amber-500/12 text-amber-300'
+            }`}
           >
-            Clear Log
-          </button>
-        )}
+            <span
+              className={`h-2 w-2 rounded-full ${
+                eth0Up ? 'bg-emerald-400' : 'bg-amber-400'
+              }`}
+            />
+            eth0 {eth0Up ? 'LINK UP' : 'NO CARRIER'}
+          </span>
+          <span className="text-slate-300">IPv4: {ipBadge}</span>
+          {eth0?.gateway && (
+            <span className="text-slate-400">GW: {eth0.gateway}</span>
+          )}
+        </div>
+        <span className="text-slate-500">
+          Pings animate packets in 2D Lab &amp; Topology
+        </span>
       </div>
 
-      {/* Quick Target Presets */}
-      <div className="flex flex-wrap gap-1.5">
-        {presets.map((preset) => (
+      {/* Quick Diagnostic Preset Chips */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-mono text-[10px] font-semibold tracking-wider text-slate-500 uppercase">
+          Presets:
+        </span>
+        {LAB_TERMINAL_PRESETS.map((preset) => (
           <button
-            key={preset.ip}
+            key={preset.cmd}
             type="button"
-            onClick={() => {
-              setTargetIp(preset.ip);
-              executePing(preset.ip);
-            }}
-            className="cursor-pointer rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1 font-mono text-[11px] text-slate-300 transition-colors hover:border-emerald-500/45 hover:text-emerald-200"
+            onClick={() => runPreset(preset.cmd)}
+            className="cursor-pointer rounded-lg border border-slate-800 bg-slate-950/85 px-2.5 py-1 font-mono text-[11px] text-slate-200 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/12 hover:text-emerald-200"
           >
-            {preset.ip}{' '}
-            <span className="text-slate-500">· {preset.label}</span>
+            {preset.label}
           </button>
         ))}
       </div>
 
-      {/* Custom Target Form */}
-      <form onSubmit={handleSubmit} className="flex items-center gap-2">
-        <div className="flex flex-1 items-center rounded-lg border border-slate-700/80 bg-[#050907] px-3 py-1.5 font-mono text-xs">
-          <span className="mr-2 text-emerald-500 select-none">ping</span>
-          <input
-            type="text"
-            value={targetIp}
-            onChange={(e) => setTargetIp(e.target.value)}
-            placeholder="Enter IPv4 address (e.g. 8.8.8.8)"
-            className="w-full bg-transparent text-emerald-200 placeholder:text-slate-600 focus:outline-none"
-          />
+      {/* Embedded XTerm.js Shell */}
+      <div className="overflow-hidden rounded-xl border border-slate-700/80 bg-[#0b1117] shadow-inner">
+        <div className="flex items-center justify-between border-b border-slate-800/90 bg-[#0f1722] px-3 py-1.5 font-mono text-[11px] text-slate-400">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            <span className="font-semibold text-emerald-300">
+              devrig@pc-01 — xterm-256color
+            </span>
+          </div>
+          <span className="hidden sm:inline">
+            ↑/↓ History · Tab Complete · Ctrl+L Clear
+          </span>
         </div>
-        <button
-          type="submit"
-          className="cursor-pointer rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-4 py-1.5 font-mono text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-500/25 hover:text-white"
-        >
-          Send Echo
-        </button>
-      </form>
 
-      {/* Crisp JetBrains Mono Ping Output Console */}
-      <div className="max-h-52 space-y-2 overflow-y-auto rounded-lg border border-emerald-950/90 bg-[#050907] p-3 font-mono text-xs">
-        {pingLogs.length === 0 ? (
-          <p className="text-slate-500">
-            Ready. Click a preset target above or run a custom IPv4 ping to
-            inspect OSI Layer 1–3 packet routing.
-          </p>
-        ) : (
-          [...pingLogs].reverse().map((entry) => {
-            const { result } = entry;
-            const hopNames = result.hops
-              .map((id) => devices[id]?.code ?? id)
-              .join(' -> ');
-
-            return (
-              <div
-                key={entry.id}
-                className={`rounded-lg border p-2.5 ${
-                  result.success
-                    ? 'border-emerald-500/30 bg-emerald-950/20'
-                    : 'border-rose-500/35 bg-rose-950/20'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="text-slate-400">
-                    [{entry.timestamp}] $ {entry.command}
-                  </span>
-                  {result.success ? (
-                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-300">
-                      REPLY · {result.latencyMs}ms · TTL={result.ttl}
-                    </span>
-                  ) : (
-                    <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-semibold text-rose-300">
-                      FAIL · OSI LAYER {result.errorLayer ?? '?'}
-                    </span>
-                  )}
-                </div>
-
-                {result.success ? (
-                  <p className="mt-1 text-emerald-300">
-                    64 bytes from {result.targetIp}: icmp_seq=1 ttl={result.ttl}{' '}
-                    time={result.latencyMs} ms
-                  </p>
-                ) : (
-                  <p className="mt-1 text-rose-300">{result.reason}</p>
-                )}
-
-                {result.hops.length > 0 && (
-                  <p className="mt-1 text-[11px] text-slate-400">
-                    Path: <span className="text-sky-300">{hopNames}</span>
-                  </p>
-                )}
-
-                {result.warnings.map((warn) => (
-                  <p key={warn} className="mt-1 text-[11px] text-amber-300">
-                    Note: {warn}
-                  </p>
-                ))}
-              </div>
-            );
-          })
-        )}
+        <XTermConsole
+          welcomeLines={welcomeLines}
+          prompt="devrig@pc-01:~$ "
+          onCommand={handleCommand}
+          onCommandExecuted={handleCommandExecuted}
+          onShutdown={onCloseModal}
+          externalCommand={externalCommand}
+          heightClass="h-[340px] sm:h-[380px]"
+        />
       </div>
     </div>
   );
@@ -866,6 +898,8 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
   const sceneRef = useRef<LabScene | null>(null);
 
   const [viewMode, setViewMode] = useState<LabViewMode>('world');
+  const [workstationTab, setWorkstationTab] =
+    useState<WorkstationModalTab>('config');
   const [nearbyDevice, setNearbyDevice] = useState<LabDeviceInfo | null>(null);
   const [inspectedDevice, setInspectedDevice] = useState<LabDeviceInfo | null>(
     null,
@@ -891,6 +925,9 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
   const handleOpenDeviceModal = useCallback((device: LabDeviceInfo) => {
     playInstallSound();
     setModalNotice(null);
+    if (device.id === 'workstation') {
+      setWorkstationTab('config');
+    }
     setInspectedDevice(device);
   }, []);
 
@@ -1259,15 +1296,62 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                 </div>
               )}
 
-              {/* Interactive RJ45 Port Patch Matrix for all networkable devices */}
-              {inspectedNetworkDevice && (
-                <InteractivePortMatrix
-                  device={inspectedNetworkDevice}
-                  onStatusFeedback={(text, tone) =>
-                    setModalNotice({ text, tone })
-                  }
-                />
+              {/* Workstation Tab Switcher (Ports & IPv4 Config | Terminal XTerm) */}
+              {inspectedDevice.id === 'workstation' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/70 p-1.5">
+                  <div
+                    role="tablist"
+                    aria-label="PC-01 Workstation Panels"
+                    className="flex items-center gap-1"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workstationTab === 'config'}
+                      onClick={() => setWorkstationTab('config')}
+                      className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                        workstationTab === 'config'
+                          ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Ports &amp; IPv4 Config
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workstationTab === 'terminal'}
+                      onClick={() => setWorkstationTab('terminal')}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-xs font-semibold transition-all ${
+                        workstationTab === 'terminal'
+                          ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-500/40'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Terminal (XTerm)
+                    </button>
+                  </div>
+
+                  <span className="hidden pr-2 font-mono text-[11px] text-slate-500 sm:inline">
+                    {workstationTab === 'terminal'
+                      ? 'Phaser movement paused while typing'
+                      : 'Configure NIC or jump to XTerm CLI'}
+                  </span>
+                </div>
               )}
+
+              {/* Interactive RJ45 Port Patch Matrix for all networkable devices (hidden on PC-01 Terminal tab) */}
+              {inspectedNetworkDevice &&
+                (inspectedDevice.id !== 'workstation' ||
+                  workstationTab === 'config') && (
+                  <InteractivePortMatrix
+                    device={inspectedNetworkDevice}
+                    onStatusFeedback={(text, tone) =>
+                      setModalNotice({ text, tone })
+                    }
+                  />
+                )}
 
               {/* Cable Bin Pickup Controls */}
               {inspectedDevice.id === 'cable_box' && (
@@ -1276,31 +1360,63 @@ export default function NetworkLab({ onOpenWorkbench }: NetworkLabProps) {
                 />
               )}
 
-              {/* Workstation IPv4 Editor, Diagnostic Ping Tool & Hardware Build Status */}
-              {inspectedDevice.id === 'workstation' && (
-                <>
-                  <InterfaceConfigEditor
-                    deviceId="pc-01"
-                    portId="eth0"
-                    allowDhcp
-                    onSaved={(msg) =>
-                      setModalNotice({ text: msg, tone: 'emerald' })
-                    }
-                  />
-                  <DiagnosticPingPanel />
-                  <WorkstationHardwareSummary
+              {/* Workstation Tabs: Ports & IPv4 Config vs. Embedded XTerm.js Shell */}
+              {inspectedDevice.id === 'workstation' &&
+                workstationTab === 'config' && (
+                  <>
+                    <InterfaceConfigEditor
+                      deviceId="pc-01"
+                      portId="eth0"
+                      allowDhcp
+                      onSaved={(msg) =>
+                        setModalNotice({ text: msg, tone: 'emerald' })
+                      }
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/[0.06] px-4 py-2.5">
+                      <p className="text-xs text-slate-300">
+                        Ready to test{' '}
+                        <code className="font-mono text-emerald-300">
+                          ip addr
+                        </code>
+                        ,{' '}
+                        <code className="font-mono text-emerald-300">
+                          ping 8.8.8.8
+                        </code>
+                        , or{' '}
+                        <code className="font-mono text-emerald-300">
+                          traceroute
+                        </code>
+                        ?
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setWorkstationTab('terminal')}
+                        className="cursor-pointer rounded-lg border border-sky-400/50 bg-sky-500/15 px-3 py-1 font-mono text-xs font-semibold text-sky-200 transition-colors hover:border-sky-300 hover:bg-sky-500/25 hover:text-white"
+                      >
+                        Open Terminal (XTerm) →
+                      </button>
+                    </div>
+                    <WorkstationHardwareSummary
+                      installedParts={installedParts}
+                      onOpenWorkbench={
+                        onOpenWorkbench
+                          ? () => {
+                              setInspectedDevice(null);
+                              onOpenWorkbench();
+                            }
+                          : undefined
+                      }
+                    />
+                  </>
+                )}
+
+              {inspectedDevice.id === 'workstation' &&
+                workstationTab === 'terminal' && (
+                  <WorkstationTerminalPanel
                     installedParts={installedParts}
-                    onOpenWorkbench={
-                      onOpenWorkbench
-                        ? () => {
-                            setInspectedDevice(null);
-                            onOpenWorkbench();
-                          }
-                        : undefined
-                    }
+                    onCloseModal={handleCloseModal}
                   />
-                </>
-              )}
+                )}
 
               {/* Server Rack IPv4 Config Editor */}
               {inspectedDevice.id === 'server_rack' && (

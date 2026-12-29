@@ -205,6 +205,67 @@ function isEdgeTraversedByHops(
   return false;
 }
 
+function isWanUplink(link: CableLink): boolean {
+  const hasRouterWan =
+    (link.fromDevice === 'rtr-01' && link.fromPort === 'wan0') ||
+    (link.toDevice === 'rtr-01' && link.toPort === 'wan0');
+  const hasWallDrop =
+    (link.fromDevice === 'wj-01' && link.fromPort === 'drop0') ||
+    (link.toDevice === 'wj-01' && link.toPort === 'drop0');
+  return hasRouterWan && hasWallDrop;
+}
+
+function orientLinkForGraph(link: CableLink): {
+  source: NetworkDeviceId;
+  target: NetworkDeviceId;
+  sourcePort: string;
+  targetPort: string;
+  isVerticalWan: boolean;
+} {
+  const isVerticalWan =
+    (link.fromDevice === 'rtr-01' && link.toDevice === 'wj-01') ||
+    (link.fromDevice === 'wj-01' && link.toDevice === 'rtr-01');
+
+  if (isVerticalWan) {
+    if (link.fromDevice === 'rtr-01') {
+      return {
+        source: 'rtr-01',
+        target: 'wj-01',
+        sourcePort: link.fromPort,
+        targetPort: link.toPort,
+        isVerticalWan: true,
+      };
+    }
+    return {
+      source: 'rtr-01',
+      target: 'wj-01',
+      sourcePort: link.toPort,
+      targetPort: link.fromPort,
+      isVerticalWan: true,
+    };
+  }
+
+  // Orient horizontal LAN edges left-to-right so handles never loop backwards
+  const fromX = NODE_POSITIONS[link.fromDevice].x;
+  const toX = NODE_POSITIONS[link.toDevice].x;
+  if (fromX <= toX) {
+    return {
+      source: link.fromDevice,
+      target: link.toDevice,
+      sourcePort: link.fromPort,
+      targetPort: link.toPort,
+      isVerticalWan: false,
+    };
+  }
+  return {
+    source: link.toDevice,
+    target: link.fromDevice,
+    sourcePort: link.toPort,
+    targetPort: link.fromPort,
+    isVerticalWan: false,
+  };
+}
+
 export interface NetworkTopologyProps {
   onInspectDevice: (device: LabDeviceInfo) => void;
 }
@@ -255,35 +316,32 @@ export function NetworkTopology({ onInspectDevice }: NetworkTopologyProps) {
 
     return links.map((link) => {
       const isTraversed = isEdgeTraversedByHops(link, hops);
-      const isWan =
-        link.fromDevice === 'wj-01' ||
-        link.toDevice === 'wj-01' ||
-        link.fromPort === 'wan0' ||
-        link.toPort === 'wan0';
+      const isWan = isWanUplink(link);
+      const oriented = orientLinkForGraph(link);
 
+      // Keep LAN Cat6A strictly emerald (including SW-01 <-> RTR-01 lan0)
+      // and WAN Uplink strictly cyan/sky (RTR-01 wan0 <-> WJ-01 drop0)
       const stroke = isTraversed
         ? traceSuccess
-          ? '#34d399'
+          ? isWan
+            ? '#7dd3fc'
+            : '#34d399'
           : '#f43f5e'
         : isWan
           ? '#38bdf8'
           : '#10b981';
 
-      const isVerticalWan =
-        (link.fromDevice === 'rtr-01' && link.toDevice === 'wj-01') ||
-        (link.fromDevice === 'wj-01' && link.toDevice === 'rtr-01');
-
       return {
         id: link.id,
-        source: isVerticalWan ? 'rtr-01' : link.fromDevice,
-        target: isVerticalWan ? 'wj-01' : link.toDevice,
-        sourceHandle: isVerticalWan ? 'bottom' : undefined,
-        targetHandle: isVerticalWan ? 'top' : undefined,
+        source: oriented.source,
+        target: oriented.target,
+        sourceHandle: oriented.isVerticalWan ? 'bottom' : undefined,
+        targetHandle: oriented.isVerticalWan ? 'top' : undefined,
         type: 'smoothstep',
         animated: isTraversed,
-        label: `${link.fromPort} ↔ ${link.toPort}`,
+        label: `${oriented.sourcePort} ↔ ${oriented.targetPort}`,
         labelStyle: {
-          fill: '#cbd5e1',
+          fill: isWan ? '#bae6fd' : '#d1fae5',
           fontFamily: 'var(--font-jetbrains-mono), monospace',
           fontSize: 10,
           fontWeight: 600,
@@ -291,7 +349,7 @@ export function NetworkTopology({ onInspectDevice }: NetworkTopologyProps) {
         labelBgStyle: {
           fill: '#080c12',
           fillOpacity: 0.92,
-          stroke: '#253247',
+          stroke: isWan ? '#0284c7' : '#059669',
         },
         labelBgPadding: [6, 3] as [number, number],
         labelBgBorderRadius: 4,
@@ -334,12 +392,12 @@ export function NetworkTopology({ onInspectDevice }: NetworkTopologyProps) {
       <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/90 bg-[#080c12]/90 px-3 py-1.5 font-mono text-[11px] text-slate-300 backdrop-blur-md">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          LAN Cat6A
+          LAN Cat6A (PC / SRV / SW / RTR lan0)
         </span>
         <span className="text-slate-700">·</span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-sky-400" />
-          WAN Uplink
+          WAN Uplink (RTR wan0 ↔ WJ-01)
         </span>
         <span className="text-slate-700">·</span>
         <span className="text-slate-400">Click any node to patch / configure</span>
