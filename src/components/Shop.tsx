@@ -1,8 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { MissionBanner } from '@/components/MissionBanner';
+import { DetailedPartThumbnail } from '@/components/RigGraphics';
 import partsData from '@/data/parts.json';
-import { INITIAL_BUDGET, useGame } from '@/context/GameContext';
+import { useGame } from '@/context/GameContext';
+import { playInstallSound, playRemoveSound } from '@/lib/sound';
 import type { HardwarePart, PartCategory } from '@/types/hardware';
 
 const PARTS_CATALOG: HardwarePart[] = partsData as HardwarePart[];
@@ -10,8 +13,9 @@ const PARTS_CATALOG: HardwarePart[] = partsData as HardwarePart[];
 type CategoryFilter = 'all' | PartCategory;
 
 const CATEGORY_TABS: { id: CategoryFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'All Parts' },
   { id: 'cpu', label: 'CPU' },
+  { id: 'cooler', label: 'Cooler' },
   { id: 'motherboard', label: 'Motherboard' },
   { id: 'ram', label: 'RAM' },
   { id: 'gpu', label: 'GPU' },
@@ -22,11 +26,12 @@ const CATEGORY_TABS: { id: CategoryFilter; label: string }[] = [
 
 const CATEGORY_LABEL: Record<PartCategory, string> = {
   cpu: 'CPU',
+  cooler: 'CPU Cooler',
   motherboard: 'Motherboard',
   ram: 'RAM',
-  gpu: 'GPU',
+  gpu: 'Graphics Card',
   storage: 'Storage',
-  psu: 'PSU',
+  psu: 'Power Supply',
   case: 'Case',
 };
 
@@ -68,6 +73,18 @@ function getSpecBadges(part: HardwarePart): SpecBadge[] {
         label: `${part.cores}C · ${part.clockSpeedGHz} GHz`,
         tone: 'default',
       });
+    }
+  }
+
+  if (part.category === 'cooler') {
+    if (part.maxTdpSupport) {
+      badges.push({
+        label: `Rated <= ${part.maxTdpSupport}W TDP`,
+        tone: 'accent',
+      });
+    }
+    if (part.coolerType) {
+      badges.push({ label: part.coolerType, tone: 'info' });
     }
   }
 
@@ -120,14 +137,19 @@ function getSpecBadges(part: HardwarePart): SpecBadge[] {
 }
 
 const BADGE_STYLES: Record<SpecBadge['tone'], string> = {
-  default: 'border-zinc-700/70 bg-zinc-900/90 text-zinc-300',
-  accent: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
-  info: 'border-sky-500/30 bg-sky-500/10 text-sky-300',
-  warn: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+  default: 'border-slate-800 bg-slate-950/75 text-slate-300',
+  accent: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
+  info: 'border-sky-500/35 bg-sky-500/10 text-sky-300',
+  warn: 'border-amber-500/35 bg-amber-500/10 text-amber-300',
 };
 
-export function Shop() {
-  const { budget, inventory, buyPart, sellPart } = useGame();
+interface ShopProps {
+  onOpenMissions?: () => void;
+}
+
+export function Shop({ onOpenMissions }: ShopProps) {
+  const { activeLevel, startingBudget, budget, inventory, buyPart, sellPart } =
+    useGame();
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilter>('all');
   const [showInventoryTray, setShowInventoryTray] = useState(false);
@@ -144,6 +166,7 @@ export function Shop() {
     const counts: Record<CategoryFilter, number> = {
       all: PARTS_CATALOG.length,
       cpu: 0,
+      cooler: 0,
       motherboard: 0,
       ram: 0,
       gpu: 0,
@@ -177,48 +200,65 @@ export function Shop() {
     return Array.from(grouped.values());
   }, [inventory]);
 
-  const totalSpent = INITIAL_BUDGET - budget;
-  const budgetUsedPercent = Math.min(
-    100,
-    Math.round((totalSpent / INITIAL_BUDGET) * 100),
+  const inventoryValue = useMemo(
+    () => inventory.reduce((sum, part) => sum + part.price, 0),
+    [inventory],
   );
+  const totalSpent = Math.max(0, startingBudget - budget);
+  const budgetUsedPercent =
+    startingBudget > 0
+      ? Math.min(100, Math.round((totalSpent / startingBudget) * 100))
+      : 0;
+
+  const handleBuy = (part: HardwarePart) => {
+    buyPart(part);
+    playInstallSound();
+  };
+
+  const handleSell = (partId: string) => {
+    sellPart(partId);
+    playRemoveSound();
+  };
 
   return (
-    <section className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <section className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 lg:px-8">
+      {onOpenMissions && <MissionBanner onOpenMissions={onOpenMissions} />}
+
       {/* Studio Banner & Budget Meter */}
-      <div className="mb-6 flex flex-col justify-between gap-4 rounded-xl border border-zinc-800/90 bg-[#12151B] p-5 lg:flex-row lg:items-center">
+      <div className="studio-panel mb-6 flex flex-col justify-between gap-4 rounded-2xl p-5 lg:flex-row lg:items-center">
         <div>
-          <p className="font-mono text-xs uppercase tracking-widest text-emerald-400">
+          <p className="font-mono text-xs tracking-widest text-emerald-400 uppercase">
             Component Supply · Hardware Catalog
           </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-zinc-100">
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-100">
             PC Parts Shop
           </h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Assemble a compatible rig within your {formatPrice(INITIAL_BUDGET)}{' '}
-            budget. Parts refund at 100% value so you can experiment freely.
+          <p className="mt-1 text-sm text-slate-400">
+            {activeLevel?.mode === 'troubleshoot'
+              ? `Repair ticket active (${formatPrice(startingBudget)} starting repair cash). Refund faulty components at 100% value to purchase replacements.`
+              : `Select compatible components within your ${formatPrice(startingBudget)} budget. Parts refund at 100% value so you can experiment freely.`}
           </p>
         </div>
 
         <div className="flex flex-col gap-2 sm:min-w-72">
           <div className="flex items-center justify-between font-mono text-xs">
-            <span className="text-zinc-400">
-              Spent:{' '}
-              <span className="text-zinc-200">{formatPrice(totalSpent)}</span>
+            <span className="text-slate-400">
+              {activeLevel?.mode === 'troubleshoot' ? 'Cash Used:' : 'Spent:'}{' '}
+              <span className="text-slate-100">{formatPrice(totalSpent)}</span>
             </span>
-            <span className="text-zinc-400">
+            <span className="text-slate-400">
               Remaining:{' '}
               <span className="font-semibold text-emerald-400">
                 {formatPrice(budget)}
               </span>
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-900 ring-1 ring-inset ring-zinc-800">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950 ring-1 ring-slate-800 ring-inset">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
                 budgetUsedPercent >= 95
                   ? 'bg-amber-400'
-                  : 'bg-emerald-500'
+                  : 'bg-gradient-to-r from-emerald-500 to-teal-400'
               }`}
               style={{ width: `${budgetUsedPercent}%` }}
             />
@@ -227,58 +267,64 @@ export function Shop() {
             <button
               type="button"
               onClick={() => setShowInventoryTray((prev) => !prev)}
-              className="mt-1 flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-[#0D1015] px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+              className="studio-inset mt-1 flex cursor-pointer items-center justify-between rounded-xl px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100"
             >
               <span>
                 Owned Parts Tray ({inventory.length}{' '}
                 {inventory.length === 1 ? 'item' : 'items'})
               </span>
-              <span className="font-mono text-zinc-500">
-                {showInventoryTray ? 'Hide ▲' : 'Inspect / Sell ▼'}
+              <span className="font-mono text-emerald-400">
+                {showInventoryTray ? 'Hide ▲' : 'Inspect / Refund ▼'}
               </span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Collapsible Owned Inventory Tray (Full Refund Support) */}
+      {/* Collapsible Owned Inventory Tray */}
       {showInventoryTray && inventorySummary.length > 0 && (
-        <div className="mb-6 rounded-xl border border-zinc-800 bg-[#101319] p-4">
+        <div className="studio-panel mb-6 rounded-2xl p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Your Inventory — Full Refund Enabled
+            <h2 className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
+              Your Owned Components — 100% Refund Enabled
             </h2>
-            <span className="font-mono text-xs text-zinc-500">
-              Total Value: {formatPrice(totalSpent)}
+            <span className="font-mono text-xs text-slate-400">
+              Total Value: {formatPrice(inventoryValue)}
             </span>
           </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {inventorySummary.map(({ part, count }) => (
               <div
                 key={part.id}
-                className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-[#151921] px-3 py-2.5"
+                className="studio-inset flex items-center justify-between gap-3 rounded-xl px-3 py-2.5"
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
-                      {CATEGORY_LABEL[part.category]}
-                    </span>
-                    {count > 1 && (
-                      <span className="font-mono text-[11px] font-medium text-emerald-400">
-                        ×{count}
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <DetailedPartThumbnail
+                    category={part.category}
+                    className="h-7 w-7 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-slate-400">
+                        {CATEGORY_LABEL[part.category]}
                       </span>
-                    )}
+                      {count > 1 && (
+                        <span className="font-mono text-[11px] font-semibold text-emerald-400">
+                          ×{count}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-sm font-medium text-slate-100">
+                      {part.name}
+                    </p>
                   </div>
-                  <p className="mt-1 truncate text-sm font-medium text-zinc-200">
-                    {part.name}
-                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => sellPart(part.id)}
-                  className="shrink-0 cursor-pointer rounded-md border border-zinc-700/80 bg-zinc-900 px-2.5 py-1 font-mono text-xs font-medium text-zinc-300 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+                  onClick={() => handleSell(part.id)}
+                  className="shrink-0 cursor-pointer rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1 font-mono text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
                 >
-                  Sell +{formatPrice(part.price)}
+                  Refund +{formatPrice(part.price)}
                 </button>
               </div>
             ))}
@@ -301,18 +347,21 @@ export function Shop() {
               aria-selected={isActive}
               type="button"
               onClick={() => setSelectedCategory(tab.id)}
-              className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium transition-all ${
+              className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition-all ${
                 isActive
-                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300 shadow-sm'
-                  : 'border-zinc-800 bg-[#12151B] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                  ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-200 shadow-sm'
+                  : 'border-slate-800/90 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
               }`}
             >
+              {tab.id !== 'all' && (
+                <DetailedPartThumbnail category={tab.id} className="h-4 w-4" />
+              )}
               <span>{tab.label}</span>
               <span
-                className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] ${
                   isActive
                     ? 'bg-emerald-500/20 text-emerald-200'
-                    : 'bg-zinc-900 text-zinc-500'
+                    : 'bg-slate-950/80 text-slate-500'
                 }`}
               >
                 {categoryCounts[tab.id]}
@@ -322,7 +371,7 @@ export function Shop() {
         })}
       </div>
 
-      {/* Parts Grid */}
+      {/* Hardware Cards Grid */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {filteredParts.map((part) => {
           const canAfford = budget >= part.price;
@@ -333,30 +382,36 @@ export function Shop() {
           return (
             <article
               key={part.id}
-              className="group flex flex-col justify-between rounded-xl border border-zinc-800/90 bg-[#12151B] p-5 transition-colors hover:border-zinc-700/90 hover:bg-[#151921]"
+              className="studio-panel flex flex-col justify-between rounded-2xl p-5 transition-all hover:border-slate-700/80"
             >
               <div>
-                {/* Card Meta Header */}
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded border border-zinc-700/80 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wide text-zinc-300">
-                      {CATEGORY_LABEL[part.category]}
-                    </span>
-                    <span className="font-mono text-xs text-zinc-500">
-                      {part.brand}
-                    </span>
+                  <div className="flex items-center gap-3">
+                    <div className="studio-inset flex h-11 w-11 shrink-0 items-center justify-center rounded-xl p-1.5">
+                      <DetailedPartThumbnail
+                        category={part.category}
+                        className="h-8 w-8"
+                      />
+                    </div>
+                    <div>
+                      <span className="rounded-md border border-slate-800 bg-slate-950/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                        {CATEGORY_LABEL[part.category]}
+                      </span>
+                      <p className="mt-1 font-mono text-xs text-slate-500">
+                        {part.brand}
+                      </p>
+                    </div>
                   </div>
-                  <span className="font-mono text-lg font-semibold tabular-nums text-zinc-100">
+
+                  <span className="font-mono text-lg font-semibold text-slate-100 tabular-nums">
                     {formatPrice(part.price)}
                   </span>
                 </div>
 
-                {/* Part Name */}
-                <h2 className="mt-3 text-base font-semibold leading-snug text-zinc-100">
+                <h2 className="mt-3.5 text-base font-semibold leading-snug text-slate-100">
                   {part.name}
                 </h2>
 
-                {/* Key Spec Pills */}
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {specBadges.map((badge) => (
                     <span
@@ -368,32 +423,29 @@ export function Shop() {
                   ))}
                 </div>
 
-                {/* Description */}
-                <p className="mt-3.5 text-sm leading-relaxed text-zinc-400">
+                <p className="mt-3.5 text-sm leading-relaxed text-slate-400">
                   {part.description}
                 </p>
               </div>
 
-              {/* Action Footer */}
-              <div className="mt-5 flex items-center justify-between gap-3 border-t border-zinc-800/80 pt-4">
+              <div className="mt-5 flex items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
                 <div className="flex items-center gap-2">
                   {ownedCount > 0 ? (
                     <>
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-xs font-medium text-emerald-300">
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-xs font-medium text-emerald-300">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                         Owned{ownedCount > 1 ? ` ×${ownedCount}` : ''}
                       </span>
                       <button
                         type="button"
-                        onClick={() => sellPart(part.id)}
-                        className="cursor-pointer rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-1 font-mono text-xs text-zinc-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
-                        title={`Refund ${formatPrice(part.price)}`}
+                        onClick={() => handleSell(part.id)}
+                        className="cursor-pointer rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 font-mono text-xs text-slate-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
                       >
-                        Sell
+                        Refund
                       </button>
                     </>
                   ) : (
-                    <span className="font-mono text-xs text-zinc-500">
+                    <span className="font-mono text-xs text-slate-500">
                       In stock
                     </span>
                   )}
@@ -402,11 +454,11 @@ export function Shop() {
                 <button
                   type="button"
                   disabled={!canAfford}
-                  onClick={() => buyPart(part)}
-                  className={`rounded-lg px-4 py-2 text-sm font-medium transition-all ${
+                  onClick={() => handleBuy(part)}
+                  className={`rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
                     canAfford
-                      ? 'cursor-pointer border border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400/70 hover:bg-emerald-500/25 active:scale-[0.99]'
-                      : 'cursor-not-allowed border border-zinc-800 bg-zinc-900/70 text-zinc-500'
+                      ? 'cursor-pointer border border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400 hover:bg-emerald-500/25 hover:text-white active:scale-[0.99]'
+                      : 'cursor-not-allowed border border-slate-800 bg-slate-900/60 text-slate-500'
                   }`}
                 >
                   {canAfford

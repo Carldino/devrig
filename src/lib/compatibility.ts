@@ -18,12 +18,14 @@ const ESSENTIAL_CATEGORIES: readonly PartCategory[] = [
   'psu',
   'motherboard',
   'cpu',
+  'cooler',
   'ram',
   'storage',
 ];
 
 const POWER_DRAWING_CATEGORIES: readonly PartCategory[] = [
   'cpu',
+  'cooler',
   'motherboard',
   'ram',
   'gpu',
@@ -70,6 +72,7 @@ export function checkSlotCategories(build: PCBuild): CompatibilityIssue[] {
   const issues: CompatibilityIssue[] = [];
   const allCategories: PartCategory[] = [
     'cpu',
+    'cooler',
     'motherboard',
     'ram',
     'gpu',
@@ -97,8 +100,8 @@ export function checkSlotCategories(build: PCBuild): CompatibilityIssue[] {
 }
 
 /**
- * Checks for missing essential components: Case, PSU, Motherboard, CPU, RAM,
- * Storage, and a dedicated GPU if the installed CPU lacks integrated graphics.
+ * Checks for missing essential components: Case, PSU, Motherboard, CPU,
+ * CPU Cooler, RAM, Storage, and a dedicated GPU if the CPU lacks iGPU.
  */
 export function checkRequiredParts(build: PCBuild): CompatibilityIssue[] {
   const issues: CompatibilityIssue[] = [];
@@ -113,7 +116,8 @@ export function checkRequiredParts(build: PCBuild): CompatibilityIssue[] {
       title: 'Missing PC Case',
       message:
         'Install a PC case before powering on to mount the motherboard standoffs and provide airflow.',
-      biosMessage: 'CHASSIS ERR 0x00: ENCLOSURE_NOT_FOUND — BENCH INTERLOCK ACTIVE',
+      biosMessage:
+        'CHASSIS ERR 0x00: ENCLOSURE_NOT_FOUND — BENCH INTERLOCK ACTIVE',
       beepCode: 'No Beeps — Safety Interlock',
     },
     psu: {
@@ -142,6 +146,16 @@ export function checkRequiredParts(build: PCBuild): CompatibilityIssue[] {
         'No CPU is seated in the motherboard socket. A processor is required to execute BIOS instructions.',
       biosMessage: 'POST ERR 0x01: CPU_NOT_DETECTED — SOCKET EMPTY',
       beepCode: '5 Short Beeps — Processor Fault',
+    },
+    cooler: {
+      code: 'MISSING_COOLER',
+      categories: ['cooler', 'cpu'],
+      title: 'Critical Thermal Error — Missing CPU Cooler',
+      message:
+        'No CPU cooler is mounted on the processor. Without a heatsink and fan, the CPU hits thermal shutdown within seconds.',
+      biosMessage:
+        'THERMAL ERR 0x05: CPU_FAN_NOT_DETECTED — CRITICAL THERMAL SHUTDOWN',
+      beepCode: 'Alternating High/Low Siren — Critical CPU Overheat Fault',
     },
     ram: {
       code: 'MISSING_RAM',
@@ -218,6 +232,32 @@ export function checkCpuMotherboardSocket(
 }
 
 /**
+ * Checks whether the installed CPU cooler can dissipate the CPU's rated TDP.
+ */
+export function checkCpuCoolerThermal(
+  cpu: HardwarePart | null | undefined,
+  cooler: HardwarePart | null | undefined,
+): CompatibilityIssue | null {
+  if (!cpu || !cooler || cooler.maxTdpSupport === undefined) {
+    return null;
+  }
+
+  if (cooler.maxTdpSupport >= cpu.tdp) {
+    return null;
+  }
+
+  return {
+    code: 'COOLER_INSUFFICIENT_TDP',
+    severity: 'error',
+    categories: ['cooler', 'cpu'],
+    title: 'Overheat Halt — Insufficient CPU Cooler Capacity',
+    message: `${cooler.name} only dissipates up to ${cooler.maxTdpSupport}W TDP, which is insufficient for ${cpu.name} (${cpu.tdp}W TDP). Upgrade to a tower air cooler or AIO liquid cooler to prevent thermal shutdown.`,
+    biosMessage: `THERMAL ERR 0x07: CPU_OVERTEMP_HALT (COOLER ${cooler.maxTdpSupport}W < CPU ${cpu.tdp}W TDP)`,
+    beepCode: 'Alternating High/Low Siren — Thermal Overheat Shutdown',
+  };
+}
+
+/**
  * Checks whether the installed RAM DDR generation matches the motherboard DIMM type.
  */
 export function checkRamMotherboardType(
@@ -270,9 +310,9 @@ export function checkCaseMotherboardFormFactor(
     code: 'FORM_FACTOR_MISMATCH',
     severity: 'error',
     categories: ['case', 'motherboard'],
-    title: 'Motherboard Too Large for Case',
-    message: `${motherboard.name} is a ${motherboard.formFactor} board, but ${pcCase.name} only supports ${supportedList} motherboards.`,
-    biosMessage: `CHASSIS ERR 0x08: FORM_FACTOR_INCOMPATIBLE (BOARD=${motherboard.formFactor}, CASE=${supportedList})`,
+    title: 'Physical Form Factor Mismatch',
+    message: `${motherboard.name} is a ${motherboard.formFactor} board, which physically will not fit inside ${pcCase.name} (supports ${supportedList} only).`,
+    biosMessage: `CHASSIS ERR 0x08: FORM_FACTOR_MISMATCH (BOARD=${motherboard.formFactor}, CASE=[${supportedList}])`,
     beepCode: 'No Beeps — Mechanical Clearance Failure',
   };
 }
@@ -415,7 +455,7 @@ function buildPostSequence(
       step: '02',
       label: 'CHASSIS_MAINBOARD',
       status: 'FAIL',
-      detail: `${build.motherboard?.formFactor} board does not fit ${build.case?.name}.`,
+      detail: `${build.motherboard?.formFactor} board does not fit ${build.case?.name} (${build.case?.supportedFormFactors?.join('/') ?? 'N/A'}).`,
     });
   } else {
     steps.push({
@@ -450,72 +490,96 @@ function buildPostSequence(
     });
   }
 
-  // 4. Memory Training
-  if (hasError('MISSING_RAM')) {
+  // 4. CPU Cooler & Thermal Sensor Check
+  if (hasError('MISSING_COOLER')) {
     steps.push({
       step: '04',
+      label: 'CPU_THERMAL',
+      status: 'FAIL',
+      detail: 'No CPU cooler detected — critical thermal interlock tripped.',
+    });
+  } else if (hasError('COOLER_INSUFFICIENT_TDP')) {
+    steps.push({
+      step: '04',
+      label: 'CPU_THERMAL',
+      status: 'FAIL',
+      detail: `${build.cooler?.name} (${build.cooler?.maxTdpSupport}W max) insufficient for ${build.cpu?.tdp}W CPU.`,
+    });
+  } else {
+    steps.push({
+      step: '04',
+      label: 'CPU_THERMAL',
+      status: 'PASS',
+      detail: `${build.cooler?.name} active (rated ${build.cooler?.maxTdpSupport ?? '?'}W >= ${build.cpu?.tdp ?? 0}W CPU TDP).`,
+    });
+  }
+
+  // 5. Memory Training
+  if (hasError('MISSING_RAM')) {
+    steps.push({
+      step: '05',
       label: 'DRAM_TRAINING',
       status: 'FAIL',
       detail: 'No DIMM modules detected.',
     });
   } else if (hasError('RAM_TYPE_MISMATCH')) {
     steps.push({
-      step: '04',
+      step: '05',
       label: 'DRAM_TRAINING',
       status: 'FAIL',
       detail: `Incompatible memory: ${build.ram?.ramType} module on ${build.motherboard?.ramType} board.`,
     });
   } else {
     steps.push({
-      step: '04',
+      step: '05',
       label: 'DRAM_TRAINING',
       status: 'PASS',
       detail: `${build.ram?.name} (${build.ram?.ramType}) verified.`,
     });
   }
 
-  // 5. Video Output
+  // 6. Video Output
   if (hasError('MISSING_CPU') && !build.gpu) {
     steps.push({
-      step: '05',
+      step: '06',
       label: 'VGA_DISPLAY_INIT',
       status: 'SKIP',
       detail: 'Skipped — awaiting CPU installation.',
     });
   } else if (hasError('NO_VIDEO_OUTPUT')) {
     steps.push({
-      step: '05',
+      step: '06',
       label: 'VGA_DISPLAY_INIT',
       status: 'FAIL',
       detail: `No video output: ${build.cpu?.name} lacks iGPU and no GPU is installed.`,
     });
   } else if (build.gpu) {
     steps.push({
-      step: '05',
+      step: '06',
       label: 'VGA_DISPLAY_INIT',
       status: hasWarning('IGPU_WITH_DEDICATED_GPU') ? 'WARN' : 'PASS',
       detail: `PCIe display adapter active: ${build.gpu.name}.`,
     });
   } else {
     steps.push({
-      step: '05',
+      step: '06',
       label: 'VGA_DISPLAY_INIT',
       status: 'PASS',
       detail: `Integrated graphics active via ${build.cpu?.name}.`,
     });
   }
 
-  // 6. Storage & Boot Handoff
+  // 7. Storage & Boot Handoff
   if (hasError('MISSING_STORAGE')) {
     steps.push({
-      step: '06',
+      step: '07',
       label: 'STORAGE_ENUM',
       status: 'FAIL',
       detail: 'No NVMe or SATA boot drive detected.',
     });
   } else {
     steps.push({
-      step: '06',
+      step: '07',
       label: 'STORAGE_ENUM',
       status: 'PASS',
       detail: `${build.storage?.name} (${build.storage?.storageInterface}) ready.`,
@@ -548,13 +612,19 @@ export function validateBuild(build: PCBuild): CompatibilityResult {
     errors.push(socketIssue);
   }
 
-  // 4. Validate RAM <-> Motherboard DDR generation compatibility
+  // 4. Validate CPU Cooler thermal dissipation capacity
+  const coolerIssue = checkCpuCoolerThermal(build.cpu, build.cooler);
+  if (coolerIssue) {
+    errors.push(coolerIssue);
+  }
+
+  // 5. Validate RAM <-> Motherboard DDR generation compatibility
   const ramIssue = checkRamMotherboardType(build.ram, build.motherboard);
   if (ramIssue) {
     errors.push(ramIssue);
   }
 
-  // 5. Validate Case <-> Motherboard form factor clearance
+  // 6. Validate Case <-> Motherboard form factor clearance
   const formFactorIssue = checkCaseMotherboardFormFactor(
     build.case,
     build.motherboard,
@@ -563,7 +633,7 @@ export function validateBuild(build: PCBuild): CompatibilityResult {
     errors.push(formFactorIssue);
   }
 
-  // 6. Validate PSU wattage against total TDP + 20% headroom
+  // 7. Validate PSU wattage against total TDP + 20% headroom
   const psuCheck = checkPsuWattage(build.psu, totalWattage);
   if (psuCheck.error) {
     errors.push(psuCheck.error);
@@ -572,7 +642,7 @@ export function validateBuild(build: PCBuild): CompatibilityResult {
     warnings.push(psuCheck.warning);
   }
 
-  // 7. Collect advisory warnings
+  // 8. Collect advisory warnings
   warnings.push(...checkBuildWarnings(build));
 
   const postSequence = buildPostSequence(

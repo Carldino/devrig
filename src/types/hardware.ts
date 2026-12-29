@@ -1,5 +1,6 @@
 export type PartCategory =
   | 'cpu'
+  | 'cooler'
   | 'motherboard'
   | 'ram'
   | 'gpu'
@@ -11,11 +12,13 @@ export type CpuSocket = 'AM4' | 'AM5' | 'LGA1700';
 
 export type RamType = 'DDR4' | 'DDR5';
 
-export type FormFactor = 'ATX' | 'mATX' | 'Mini-ITX';
+export type FormFactor = 'ATX' | 'mATX' | 'ITX';
 
 export type StorageInterface = 'NVMe M.2' | 'SATA SSD';
 
 export type PsuEfficiency = '80+ White' | '80+ Bronze' | '80+ Gold';
+
+export type CoolerType = 'Air Cooler' | 'Dual-Tower Air' | 'AIO Liquid';
 
 export interface HardwarePart {
   id: string;
@@ -26,6 +29,8 @@ export interface HardwarePart {
   description: string;
   /** Estimated power draw in watts (0 for PSUs). */
   tdp: number;
+  /** Optional normalized 0-100 performance rating for benchmark scoring. */
+  performanceScore?: number;
 
   // CPU & Motherboard specs
   socket?: CpuSocket;
@@ -33,6 +38,10 @@ export interface HardwarePart {
   cores?: number;
   clockSpeedGHz?: number;
   chipset?: string;
+
+  // CPU Cooler specs
+  maxTdpSupport?: number;
+  coolerType?: CoolerType;
 
   // Motherboard & RAM specs
   ramType?: RamType;
@@ -64,10 +73,12 @@ export type CompatibilityIssueCode =
   | 'MISSING_PSU'
   | 'MISSING_MOTHERBOARD'
   | 'MISSING_CPU'
+  | 'MISSING_COOLER'
   | 'MISSING_RAM'
   | 'MISSING_STORAGE'
   | 'NO_VIDEO_OUTPUT'
   | 'CPU_SOCKET_MISMATCH'
+  | 'COOLER_INSUFFICIENT_TDP'
   | 'RAM_TYPE_MISMATCH'
   | 'FORM_FACTOR_MISMATCH'
   | 'PSU_UNDERPOWERED'

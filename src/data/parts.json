@@ -7,6 +7,7 @@
     "price": 130,
     "description": "6-core AM4 APU with built-in Radeon Vega 7 integrated graphics. Great for budget builds without a dedicated GPU.",
     "tdp": 65,
+    "performanceScore": 52,
     "socket": "AM4",
     "hasIntegratedGraphics": true,
     "cores": 6,
@@ -20,6 +21,7 @@
     "price": 135,
     "description": "Fast 6-core AM4 processor for gaming and compiling. No integrated graphics — requires a dedicated GPU to output video.",
     "tdp": 65,
+    "performanceScore": 64,
     "socket": "AM4",
     "hasIntegratedGraphics": false,
     "cores": 6,
@@ -33,6 +35,7 @@
     "price": 185,
     "description": "10-core hybrid LGA1700 processor with strong multithreaded performance. 'F' suffix means no integrated graphics.",
     "tdp": 65,
+    "performanceScore": 74,
     "socket": "LGA1700",
     "hasIntegratedGraphics": false,
     "cores": 10,
@@ -46,6 +49,7 @@
     "price": 265,
     "description": "Unlocked 14-core LGA1700 workstation CPU with Intel UHD 770 graphics. High thermal and power draw under load.",
     "tdp": 125,
+    "performanceScore": 90,
     "socket": "LGA1700",
     "hasIntegratedGraphics": true,
     "cores": 14,
@@ -59,10 +63,68 @@
     "price": 195,
     "description": "Modern 6-core AM5 processor with DDR5 support and basic integrated Radeon graphics for display output.",
     "tdp": 65,
+    "performanceScore": 78,
     "socket": "AM5",
     "hasIntegratedGraphics": true,
     "cores": 6,
     "clockSpeedGHz": 3.8
+  },
+  {
+    "id": "cooler-stock-wraith",
+    "name": "DevRig Stock Low-Profile Air Cooler",
+    "brand": "DevRig",
+    "category": "cooler",
+    "price": 15,
+    "description": "Compact aluminum heatsink and fan rated up to 65W TDP. Affordable for 65W CPUs, but will overheat 125W unlocked chips.",
+    "tdp": 3,
+    "maxTdpSupport": 65,
+    "coolerType": "Air Cooler"
+  },
+  {
+    "id": "cooler-deepcool-ak400",
+    "name": "DeepCool AK400 Tower Air Cooler",
+    "brand": "DeepCool",
+    "category": "cooler",
+    "price": 35,
+    "description": "Single-tower 4-heatpipe air cooler with a quiet 120mm PWM fan. Handles up to 150W TDP CPUs comfortably.",
+    "tdp": 4,
+    "maxTdpSupport": 150,
+    "coolerType": "Air Cooler"
+  },
+  {
+    "id": "cooler-thermalright-pa120",
+    "name": "Thermalright Peerless Assassin 120 SE",
+    "brand": "Thermalright",
+    "category": "cooler",
+    "price": 45,
+    "description": "High-efficiency dual-tower heatsink with dual 120mm fans. Delivers flagship 220W TDP cooling at a mid-range price.",
+    "tdp": 6,
+    "maxTdpSupport": 220,
+    "coolerType": "Dual-Tower Air"
+  },
+  {
+    "id": "cooler-arctic-liquid-240",
+    "name": "ARCTIC Liquid Freezer III 240mm AIO",
+    "brand": "ARCTIC",
+    "category": "cooler",
+    "price": 90,
+    "description": "240mm closed-loop liquid cooler with VRM fan and thick radiator. Rated up to 280W TDP for heavy sustained loads.",
+    "tdp": 10,
+    "maxTdpSupport": 280,
+    "coolerType": "AIO Liquid"
+  },
+  {
+    "id": "mobo-asrock-b550m-itx",
+    "name": "ASRock B550M-ITX/ac",
+    "brand": "ASRock",
+    "category": "motherboard",
+    "price": 125,
+    "description": "Ultra-compact Mini-ITX AM4 motherboard with DDR4 support and built-in Wi-Fi. Fits small-form-factor ITX cases.",
+    "tdp": 35,
+    "socket": "AM4",
+    "ramType": "DDR4",
+    "chipset": "B550",
+    "formFactor": "ITX"
   },
   {
     "id": "mobo-msi-b550m-pro-vdh",
@@ -137,6 +199,7 @@
     "price": 45,
     "description": "Low-profile dual-channel DDR4 kit. Reliable baseline memory for AM4 and LGA1700 DDR4 motherboards.",
     "tdp": 6,
+    "performanceScore": 60,
     "ramType": "DDR4",
     "ramCapacityGB": 16,
     "ramSpeedMHz": 3200
@@ -149,6 +212,7 @@
     "price": 70,
     "description": "High-capacity 32GB DDR4 kit ideal for Docker containers, local VMs, and heavy IDE workloads.",
     "tdp": 8,
+    "performanceScore": 82,
     "ramType": "DDR4",
     "ramCapacityGB": 32,
     "ramSpeedMHz": 3600
@@ -161,6 +225,7 @@
     "price": 65,
     "description": "Entry-level dual-channel DDR5 memory kit. Physically keyed differently from DDR4 slots.",
     "tdp": 8,
+    "performanceScore": 72,
     "ramType": "DDR5",
     "ramCapacityGB": 16,
     "ramSpeedMHz": 5600
@@ -173,6 +238,7 @@
     "price": 105,
     "description": "High-speed 32GB DDR5 kit tuned for modern AM5 and Intel DDR5 systems.",
     "tdp": 10,
+    "performanceScore": 94,
     "ramType": "DDR5",
     "ramCapacityGB": 32,
     "ramSpeedMHz": 6000
@@ -185,6 +251,7 @@
     "price": 145,
     "description": "Low-power 75W discrete graphics card that draws power directly from the PCIe slot.",
     "tdp": 75,
+    "performanceScore": 34,
     "vramGB": 4
   },
   {
@@ -195,6 +262,7 @@
     "price": 205,
     "description": "Strong 1080p performance-per-dollar graphics card with 8GB VRAM and moderate power draw.",
     "tdp": 132,
+    "performanceScore": 62,
     "vramGB": 8
   },
   {
@@ -205,6 +273,7 @@
     "price": 295,
     "description": "Power-efficient Ada Lovelace GPU with 8GB VRAM and CUDA support for ML/AI experiments.",
     "tdp": 115,
+    "performanceScore": 76,
     "vramGB": 8
   },
   {
@@ -215,6 +284,7 @@
     "price": 415,
     "description": "High-performance 1440p GPU with 12GB VRAM. Demands a capable power supply with ample wattage headroom.",
     "tdp": 245,
+    "performanceScore": 92,
     "vramGB": 12
   },
   {
@@ -225,6 +295,7 @@
     "price": 32,
     "description": "Budget 2.5-inch SATA III solid-state drive. Far faster than spinning hard drives for booting an OS.",
     "tdp": 3,
+    "performanceScore": 48,
     "storageCapacityGB": 480,
     "storageInterface": "SATA SSD"
   },
@@ -236,6 +307,7 @@
     "price": 65,
     "description": "Fast PCIe Gen4 NVMe M.2 SSD offering quick OS boot times and snappy build caches.",
     "tdp": 5,
+    "performanceScore": 78,
     "storageCapacityGB": 1000,
     "storageInterface": "NVMe M.2"
   },
@@ -247,6 +319,7 @@
     "price": 155,
     "description": "Flagship 2TB PCIe 4.0 NVMe SSD for large datasets, multiple OS partitions, and rapid I/O.",
     "tdp": 7,
+    "performanceScore": 96,
     "storageCapacityGB": 2000,
     "storageInterface": "NVMe M.2"
   },
@@ -295,15 +368,26 @@
     "efficiencyRating": "80+ Gold"
   },
   {
+    "id": "case-nr200-itx",
+    "name": "Cooler Master NR200 Mini-ITX",
+    "brand": "Cooler Master",
+    "category": "case",
+    "price": 85,
+    "description": "Compact small-form-factor ITX enclosure. Fits ITX motherboards only — mATX and ATX boards will not fit.",
+    "tdp": 8,
+    "formFactor": "ITX",
+    "supportedFormFactors": ["ITX"]
+  },
+  {
     "id": "case-deepcool-matrexx-40",
     "name": "DeepCool MATREXX 40 Micro-ATX",
     "brand": "DeepCool",
     "category": "case",
     "price": 55,
-    "description": "Compact Micro-ATX chassis with mesh airflow. Fits mATX and Mini-ITX boards only — too small for full ATX.",
+    "description": "Compact Micro-ATX chassis with mesh airflow. Fits mATX and ITX boards only — too small for full ATX.",
     "tdp": 10,
     "formFactor": "mATX",
-    "supportedFormFactors": ["mATX", "Mini-ITX"]
+    "supportedFormFactors": ["mATX", "ITX"]
   },
   {
     "id": "case-nzxt-h5-flow",
@@ -311,10 +395,10 @@
     "brand": "NZXT",
     "category": "case",
     "price": 90,
-    "description": "Clean dark matte mid-tower case with perforated front panel. Supports ATX, mATX, and Mini-ITX motherboards.",
+    "description": "Clean dark matte mid-tower case with perforated front panel. Supports ATX, mATX, and ITX motherboards.",
     "tdp": 12,
     "formFactor": "ATX",
-    "supportedFormFactors": ["ATX", "mATX", "Mini-ITX"]
+    "supportedFormFactors": ["ATX", "mATX", "ITX"]
   },
   {
     "id": "case-fractal-north",
@@ -322,9 +406,9 @@
     "brand": "Fractal Design",
     "category": "case",
     "price": 140,
-    "description": "Studio-grade mid-tower chassis with walnut front slats, dual 140mm fans, and full ATX motherboard support.",
+    "description": "Studio-grade mid-tower chassis with walnut front slats, dual 140mm fans, and full ATX, mATX, and ITX support.",
     "tdp": 15,
     "formFactor": "ATX",
-    "supportedFormFactors": ["ATX", "mATX", "Mini-ITX"]
+    "supportedFormFactors": ["ATX", "mATX", "ITX"]
   }
 ]

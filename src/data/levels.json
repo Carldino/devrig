@@ -1,0 +1,164 @@
+[
+  {
+    "id": "build-office-650",
+    "title": "$650 Office PC",
+    "client": "Harbor Accounting Group",
+    "mode": "build",
+    "difficulty": "Beginner",
+    "description": "Our bookkeepers need a crisp, dependable workstation for spreadsheets, accounting software, and browser tabs. Keep costs under $650 — a CPU with integrated graphics and a budget cooler is ideal.",
+    "startingBudget": 650,
+    "requirements": {
+      "maxBudget": 650,
+      "minRamGb": 16,
+      "minStorageGb": 480,
+      "requiresDedicatedGpu": false,
+      "targetUseCase": "Quiet daily productivity & spreadsheets (iGPU recommended)"
+    },
+    "hint": "Pick a 65W CPU with 'iGPU Included' (like the Ryzen 5 5600G), a matching cooler rated >= 65W TDP, and a case that fits your motherboard's form factor."
+  },
+  {
+    "id": "build-gaming-900",
+    "title": "$900 Budget Gaming Rig",
+    "client": "Maya Lin (Indie Streamer)",
+    "mode": "build",
+    "difficulty": "Intermediate",
+    "description": "I need a 1080p gaming PC that handles modern titles smoothly and holds my game library. Stay within $900 and include an 8GB+ dedicated GPU and at least 1TB of storage.",
+    "startingBudget": 900,
+    "requirements": {
+      "maxBudget": 900,
+      "minRamGb": 16,
+      "requiresDedicatedGpu": true,
+      "minGpuVramGb": 8,
+      "minStorageGb": 1000,
+      "targetUseCase": "1080p gaming with 8GB+ dedicated GPU and 1TB+ SSD"
+    },
+    "hint": "Match CPU/motherboard sockets, mount a CPU cooler rated >= your CPU's TDP, pick an 8GB GPU (RX 6600 or RTX 4060), and check PSU wattage + 20% headroom."
+  },
+  {
+    "id": "build-workstation-1000",
+    "title": "$1,000 Video Editing Workstation",
+    "client": "FrameCraft Post Studio",
+    "mode": "build",
+    "difficulty": "Advanced",
+    "description": "We edit 4K timelines and export H.265 renders all day. Build a workstation under $1,000 with at least 10 CPU cores, 32GB of RAM, an 8GB+ GPU, and a 1TB+ NVMe M.2 drive.",
+    "startingBudget": 1000,
+    "requirements": {
+      "maxBudget": 1000,
+      "minCpuCores": 10,
+      "minRamGb": 32,
+      "requiresDedicatedGpu": true,
+      "minGpuVramGb": 8,
+      "minStorageGb": 1000,
+      "requiredStorageInterface": "NVMe M.2",
+      "targetUseCase": "4K video editing & rendering (10+ cores, 32GB RAM, 1TB+ NVMe)"
+    },
+    "hint": "Pair a 10-core or 14-core LGA1700 CPU with an adequate CPU cooler (125W CPUs need a tower cooler or AIO), 32GB DDR4, an 8GB GPU, and a 1TB NVMe drive."
+  },
+  {
+    "id": "troubleshoot-socket-mismatch",
+    "title": "Won't Boot: Socket Mismatch",
+    "client": "Alex's First DIY Build",
+    "mode": "troubleshoot",
+    "difficulty": "Beginner",
+    "description": "Alex ordered parts online and assembled a gaming rig, but it refuses to POST and emits continuous rapid beeps. Power it on to inspect the BIOS error, then swap the incompatible part using the $150 repair budget.",
+    "startingBudget": 150,
+    "presetParts": {
+      "cpu": "cpu-ryzen-5-5600",
+      "cooler": "cooler-stock-wraith",
+      "motherboard": "mobo-gigabyte-b760m-ds3h-ddr4",
+      "ram": "ram-corsair-lpx-16-ddr4",
+      "gpu": "gpu-rx-6600",
+      "storage": "storage-wd-sn580-1tb",
+      "psu": "psu-evga-500-br",
+      "case": "case-deepcool-matrexx-40"
+    },
+    "requirements": {
+      "maxBudget": 150,
+      "minRamGb": 16,
+      "requiresDedicatedGpu": true,
+      "minStorageGb": 1000,
+      "targetUseCase": "Diagnose the BIOS socket fault and make Alex's gaming PC bootable"
+    },
+    "hint": "Power on the Workbench first to read the BIOS POST log. Compare the CPU socket (AM4) against the motherboard socket (LGA1700), then sell one and buy a matching part."
+  },
+  {
+    "id": "troubleshoot-underpowered-psu",
+    "title": "Random Shutdown: Underpowered PSU",
+    "client": "Devon's 1440p Upgrade",
+    "mode": "troubleshoot",
+    "difficulty": "Intermediate",
+    "description": "Devon upgraded to a 12GB RX 7700 XT graphics card, and now the PC trips power protection immediately on startup. Diagnose the wattage shortfall and fix it within a $120 repair budget without downgrading the 12GB GPU.",
+    "startingBudget": 120,
+    "presetParts": {
+      "cpu": "cpu-ryzen-5-5600",
+      "cooler": "cooler-stock-wraith",
+      "motherboard": "mobo-msi-b550m-pro-vdh",
+      "ram": "ram-corsair-lpx-16-ddr4",
+      "gpu": "gpu-rx-7700-xt",
+      "storage": "storage-wd-sn580-1tb",
+      "psu": "psu-thermaltake-smart-350w",
+      "case": "case-deepcool-matrexx-40"
+    },
+    "requirements": {
+      "maxBudget": 120,
+      "minRamGb": 16,
+      "requiresDedicatedGpu": true,
+      "minGpuVramGb": 12,
+      "minStorageGb": 1000,
+      "targetUseCase": "Fix power overload shutdown while keeping Devon's 12GB GPU"
+    },
+    "hint": "Check the Live Power Meter and BIOS POST wattage message. Sell the 350W PSU and install a 500W+ or 650W PSU that meets total TDP + 20% headroom."
+  },
+  {
+    "id": "troubleshoot-ddr-mismatch",
+    "title": "Memory Beep Loop: DDR4 vs DDR5",
+    "client": "StudioLab Dev Box",
+    "mode": "troubleshoot",
+    "difficulty": "Intermediate",
+    "description": "A junior engineer tried reusing older RAM sticks in a brand-new AM5 workstation. Now BIOS POST halts with 3 short beeps. Fix the memory standard mismatch within a $120 repair budget.",
+    "startingBudget": 120,
+    "presetParts": {
+      "cpu": "cpu-ryzen-5-7600",
+      "cooler": "cooler-deepcool-ak400",
+      "motherboard": "mobo-asrock-b650m-pro-rs",
+      "ram": "ram-corsair-lpx-16-ddr4",
+      "storage": "storage-wd-sn580-1tb",
+      "psu": "psu-evga-500-br",
+      "case": "case-nzxt-h5-flow"
+    },
+    "requirements": {
+      "maxBudget": 120,
+      "minRamGb": 16,
+      "requiredRamType": "DDR5",
+      "minStorageGb": 1000,
+      "targetUseCase": "Resolve the DDR generation mismatch on this AM5 workstation"
+    },
+    "hint": "AM5 motherboards only accept DDR5 memory. Sell the DDR4 kit for a full refund and install a 16GB or 32GB DDR5 kit."
+  },
+  {
+    "id": "troubleshoot-thermal-overheat",
+    "title": "Overheat Halt: Undersized CPU Cooler",
+    "client": "Kira's Compile Server",
+    "mode": "troubleshoot",
+    "difficulty": "Beginner",
+    "description": "Kira dropped a 14-core 125W Core i5-13600K into her workstation using a cheap 65W stock cooler. Now BIOS halts with an emergency thermal siren. Upgrade the cooling within a $60 repair budget.",
+    "startingBudget": 60,
+    "presetParts": {
+      "cpu": "cpu-i5-13600k",
+      "cooler": "cooler-stock-wraith",
+      "motherboard": "mobo-gigabyte-b760m-ds3h-ddr4",
+      "ram": "ram-gskill-ripjaws-32-ddr4",
+      "storage": "storage-wd-sn580-1tb",
+      "psu": "psu-evga-500-br",
+      "case": "case-deepcool-matrexx-40"
+    },
+    "requirements": {
+      "maxBudget": 60,
+      "minCpuCores": 14,
+      "minRamGb": 32,
+      "minStorageGb": 1000,
+      "targetUseCase": "Replace the undersized 65W cooler so the 125W CPU passes thermal POST"
+    },
+    "hint": "The i5-13600K outputs 125W TDP, exceeding the stock cooler's 65W rating. Sell the stock cooler and install a Tower Air Cooler (150W+) or Dual-Tower cooler."
+  }
+]
